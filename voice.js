@@ -11,6 +11,8 @@ const VoiceAI = (() => {
   let _activeCallback = null;
   let _isListening = false;
   let _fallbackContainer = null;
+  let _accumulatedFinal = '';
+  let _silenceTimer = null;
 
   // ── Hindi/Gujarati number words map ───────────────────────
   const WORD_NUMBERS = {
@@ -137,6 +139,26 @@ const VoiceAI = (() => {
     } catch (_) {}
   }
 
+  // ── Finalize recognized speech buffer & trigger entity extraction ──
+  function _finalizeSpeech(mode, callback) {
+    if (_silenceTimer) {
+      clearTimeout(_silenceTimer);
+      _silenceTimer = null;
+    }
+    const finalText = (_accumulatedFinal || '').trim();
+    _accumulatedFinal = '';
+    if (finalText) {
+      _showTranscriptBox('✅ Recognized: "' + finalText + '"', true);
+      const extracted = extractEntities(finalText, mode);
+      extracted._transcript = finalText;
+      extracted._simulated = false;
+      stop(false);
+      if (callback) callback(extracted, finalText, true);
+    } else {
+      stop(false);
+    }
+  }
+
   // ── Public: start Voice Recognition ───────────────────────
   /**
    * Start voice recognition with Web Speech API or friendly simulated fallback.
@@ -146,6 +168,11 @@ const VoiceAI = (() => {
   function start(mode, callback) {
     _activeMode = mode;
     _activeCallback = callback;
+    _accumulatedFinal = '';
+    if (_silenceTimer) {
+      clearTimeout(_silenceTimer);
+      _silenceTimer = null;
+    }
 
     _removeFallback();
 
@@ -173,7 +200,7 @@ const VoiceAI = (() => {
     const currentAppLang = (typeof Auth !== 'undefined' && Auth.getLang()) || 'en';
     const lang = LANG_MAP[currentAppLang] || 'en-IN';
     _recognition.lang = lang;
-    _recognition.continuous = false;
+    _recognition.continuous = true;
     _recognition.interimResults = true;
     _recognition.maxAlternatives = 3;
 
@@ -185,41 +212,56 @@ const VoiceAI = (() => {
 
     _recognition.onresult = (event) => {
       let interimText = '';
-      let finalText = '';
+      let newFinalChunk = '';
 
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const result = event.results[i];
         if (result.isFinal) {
-          finalText += result[0].transcript;
+          newFinalChunk += (newFinalChunk ? ' ' : '') + result[0].transcript.trim();
         } else {
           interimText += result[0].transcript;
         }
       }
 
-      if (interimText) {
-        _showTranscriptBox('🎤 ' + interimText + '…', false);
-        callback(null, interimText, false);
+      if (newFinalChunk) {
+        _accumulatedFinal = (_accumulatedFinal ? _accumulatedFinal + ' ' + newFinalChunk : newFinalChunk).trim();
       }
 
-      if (finalText) {
-        finalText = finalText.trim();
-        _showTranscriptBox('✅ Recognized: "' + finalText + '"', true);
-        const extracted = extractEntities(finalText, mode);
-        extracted._transcript = finalText;
-        extracted._simulated = false;
-        callback(extracted, finalText, true);
+      const streamDisplay = (_accumulatedFinal + (interimText ? ' ' + interimText : '')).trim();
+
+      if (streamDisplay) {
+        _showTranscriptBox('🎤 ' + streamDisplay + '…', false);
+        callback(null, streamDisplay, false);
+      }
+
+      // Allow natural speech pauses: 3.5s of silence before automatic finalization
+      if (_silenceTimer) {
+        clearTimeout(_silenceTimer);
+        _silenceTimer = null;
+      }
+
+      if (_accumulatedFinal) {
+        _silenceTimer = setTimeout(() => {
+          _finalizeSpeech(mode, callback);
+        }, 3500);
       }
     };
 
     _recognition.onerror = (event) => {
-      _isListening = false;
-      _updateMicUI(false);
-      _recognition = null;
-
       if (event.error === 'aborted') {
         _showTranscriptBox('ℹ️ Speech recognition stopped.', false);
         return;
       }
+
+      // If browser fires no-speech while we have accumulated words, finalize gracefully
+      if (event.error === 'no-speech' && _accumulatedFinal.trim()) {
+        _finalizeSpeech(mode, callback);
+        return;
+      }
+
+      _isListening = false;
+      _updateMicUI(false);
+      _recognition = null;
 
       const msg = {
         'no-speech': 'No speech was detected. Please try again or use the presets.',
@@ -233,6 +275,11 @@ const VoiceAI = (() => {
     };
 
     _recognition.onend = () => {
+      // If browser terminates session while speech was accumulated, finalize it
+      if (_accumulatedFinal && _accumulatedFinal.trim()) {
+        _finalizeSpeech(mode, callback);
+        return;
+      }
       _isListening = false;
       _updateMicUI(false);
       _recognition = null;
@@ -249,7 +296,18 @@ const VoiceAI = (() => {
   }
 
   // ── Public: stop Voice Recognition ────────────────────────
-  function stop() {
+  function stop(commit = true) {
+    if (_silenceTimer) {
+      clearTimeout(_silenceTimer);
+      _silenceTimer = null;
+    }
+    if (commit && _accumulatedFinal.trim() && _activeMode && _activeCallback) {
+      const mode = _activeMode;
+      const callback = _activeCallback;
+      _finalizeSpeech(mode, callback);
+      return;
+    }
+    _accumulatedFinal = '';
     if (_recognition) {
       try { _recognition.stop(); } catch (_) {}
       _recognition = null;
