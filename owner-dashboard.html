@@ -22,6 +22,9 @@
       padding: 24px 20px 18px;
       border-bottom: 1px solid rgba(255,255,255,0.15);
     }
+    .sidebar-logo img {
+      max-width: 170px; width: 100%; height: auto; border-radius: 8px; margin-bottom: 6px; display: block;
+    }
     .sidebar-logo h1 {
       font-size: 1.65rem; font-weight: 800; letter-spacing: 0.5px; color: #fff; margin: 0;
       display: flex; align-items: center; gap: 8px;
@@ -291,7 +294,7 @@
   <!-- Sidebar Nav -->
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-logo">
-      <h1>🛒 Ravo</h1>
+      <img src="assets/ravo-logo.png" alt="RAVO" style="display:block; width:100%; max-width:170px; height:auto; border-radius:8px; margin-bottom:6px;">
       <small>VOICE-FIRST BUSINESS · BY MAYDEEP</small>
     </div>
     <nav class="sidebar-nav">
@@ -358,12 +361,15 @@
       <section class="section active" id="section-overview">
         <!-- Voice Hero Card -->
         <div style="background:linear-gradient(135deg, #3A1878 0%, #5426A8 60%, #7B52D3 100%);color:#fff;border-radius:16px;padding:20px 24px;margin-bottom:20px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;box-shadow:0 6px 20px rgba(84,38,168,0.22);">
-          <div>
-            <div style="display:inline-block;background:rgba(255,255,255,0.2);padding:2px 10px;border-radius:20px;font-size:0.75rem;font-weight:700;letter-spacing:0.5px;margin-bottom:4px;">VOICE-FIRST SMART BUSINESS · BY MAYDEEP</div>
-            <h2 style="font-size:1.35rem;font-weight:800;margin:0 0 4px;color:#fff;">Speak to Record Sales, Stock &amp; Khata</h2>
-            <p style="font-size:0.86rem;opacity:0.9;margin:0;max-width:540px;">
-              Say <em>"Ramesh ne 2000 ka mithai liya, 1200 de diye"</em> — Ravo automatically extracts bill totals, updates customer khata, and deducts stock instantly!
-            </p>
+          <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
+            <img src="assets/ravo-logo.png" alt="RAVO Logo" style="width:120px;max-width:120px;height:auto;border-radius:10px;flex-shrink:0;box-shadow:0 3px 10px rgba(0,0,0,0.25);">
+            <div>
+              <div style="display:inline-block;background:rgba(255,255,255,0.2);padding:2px 10px;border-radius:20px;font-size:0.75rem;font-weight:700;letter-spacing:0.5px;margin-bottom:4px;">VOICE-FIRST SMART BUSINESS · BY MAYDEEP</div>
+              <h2 style="font-size:1.35rem;font-weight:800;margin:0 0 4px;color:#fff;">Speak to Record Sales, Stock &amp; Khata</h2>
+              <p style="font-size:0.86rem;opacity:0.9;margin:0;max-width:540px;">
+                Say <em>"Ramesh ne 2000 ka mithai liya, 1200 de diye"</em> — Ravo automatically extracts bill totals, updates customer khata, and deducts stock instantly!
+              </p>
+            </div>
           </div>
           <div style="display:flex;gap:10px;align-items:center;">
             <button class="btn" onclick="document.getElementById('micFab').click()" style="background:#fff;color:#5426A8;font-weight:700;font-size:0.92rem;padding:11px 20px;border-radius:30px;box-shadow:0 4px 15px rgba(0,0,0,0.15);border:none;cursor:pointer;">

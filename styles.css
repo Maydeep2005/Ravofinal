@@ -134,11 +134,20 @@ small { font-size: 0.8rem; color: var(--gray-600); }
 /* ── Login Page ────────────────────────────────────────────── */
 .login-page {
   min-height: 100vh;
-  background: linear-gradient(145deg, var(--purple-dark) 0%, var(--purple) 50%, var(--purple-light) 100%);
+  background: linear-gradient(145deg, rgba(58, 24, 120, 0.88) 0%, rgba(84, 38, 168, 0.88) 50%, rgba(123, 82, 211, 0.88) 100%), url('assets/ravo-bg.png') center/cover no-repeat;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 1.5rem;
+}
+
+.brand-logo {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  height: auto;
+  margin: 0 auto 1.5rem;
+  border-radius: 14px;
 }
 
 .login-card {
