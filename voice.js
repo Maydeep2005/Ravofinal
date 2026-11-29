@@ -772,6 +772,11 @@ const VoiceAI = (() => {
 
       ${questionsHtml}
 
+      <div style="font-size:0.78rem;color:#6B7280;margin-bottom:0.75rem;display:flex;align-items:center;justify-content:space-between;">
+        <span>🎙️ Tap any field's mic to update it by voice</span>
+        <span id="vc-fallback-note" style="display:none;color:#B45309;font-weight:600;">Manual typing enabled</span>
+      </div>
+
       <form id="voice-confirm-form">
         ${_buildFormFields(extracted, mode)}
 
@@ -794,27 +799,235 @@ const VoiceAI = (() => {
     document.body.appendChild(overlay);
 
     // Dynamic auto-calculate for sale mode
+    const totalInput = card.querySelector('#vc-total');
+    const paidInput = card.querySelector('#vc-paid');
+    const outInput = card.querySelector('#vc-outstanding');
+    function recalc() {
+      const t = parseFloat(totalInput?.value) || 0;
+      const p = parseFloat(paidInput?.value) || 0;
+      if (outInput) outInput.value = Math.max(0, t - p).toFixed(2);
+    }
     if (mode === 'sale') {
-      const totalInput = card.querySelector('#vc-total');
-      const paidInput = card.querySelector('#vc-paid');
-      const outInput = card.querySelector('#vc-outstanding');
-      function recalc() {
-        const t = parseFloat(totalInput?.value) || 0;
-        const p = parseFloat(paidInput?.value) || 0;
-        if (outInput) outInput.value = Math.max(0, t - p).toFixed(2);
-      }
       totalInput?.addEventListener('input', recalc);
       paidInput?.addEventListener('input', recalc);
     }
 
+    // Active recognition instance for individual field edits
+    let _fieldRec = null;
+
+    function stopFieldRec() {
+      if (_fieldRec) {
+        try { _fieldRec.abort(); } catch (_) {}
+        _fieldRec = null;
+      }
+      card.querySelectorAll('.vc-field-mic-btn').forEach(b => {
+        b.dataset.active = 'false';
+        b.innerHTML = '🎙️';
+        b.style.background = 'linear-gradient(135deg, #5426A8, #7B52D3)';
+        b.style.boxShadow = '0 2px 6px rgba(84,38,168,0.25)';
+      });
+    }
+
+    function enableManualFallback() {
+      card.querySelectorAll('input:not(#vc-outstanding), textarea').forEach(el => {
+        el.removeAttribute('readonly');
+        el.style.background = '#FFFFFF';
+        el.style.cursor = 'text';
+      });
+      card.querySelectorAll('select').forEach(el => {
+        el.style.pointerEvents = 'auto';
+        el.style.background = '#FFFFFF';
+      });
+      const note = card.querySelector('#vc-fallback-note');
+      if (note) note.style.display = 'inline-block';
+    }
+
+    if (!isSupported()) {
+      enableManualFallback();
+    }
+
+    // Attach click events to field mic buttons
+    card.querySelectorAll('.vc-field-mic-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        const targetId = btn.dataset.target;
+        const targetType = btn.dataset.type;
+        const targetEl = card.querySelector('#' + targetId);
+        const feedbackEl = card.querySelector('#' + targetId + '-feedback');
+
+        if (!targetEl) return;
+
+        // Toggle: if this field mic is already active, stop it
+        if (_fieldRec && btn.dataset.active === 'true') {
+          stopFieldRec();
+          if (feedbackEl) feedbackEl.style.display = 'none';
+          return;
+        }
+
+        stopFieldRec();
+
+        if (!isSupported()) {
+          enableManualFallback();
+          if (feedbackEl) {
+            feedbackEl.style.display = 'block';
+            feedbackEl.innerHTML = '<span style="color:#B45309;">Voice not supported. Keyboard editing enabled.</span>';
+          }
+          return;
+        }
+
+        const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+        try {
+          _fieldRec = new SpeechRec();
+        } catch (_) {
+          enableManualFallback();
+          return;
+        }
+
+        const currentAppLang = (typeof Auth !== 'undefined' && Auth.getLang()) || 'en';
+        _fieldRec.lang = LANG_MAP[currentAppLang] || 'en-IN';
+        _fieldRec.continuous = false;
+        _fieldRec.interimResults = false;
+        _fieldRec.maxAlternatives = 3;
+
+        _fieldRec.onstart = () => {
+          btn.dataset.active = 'true';
+          btn.innerHTML = '⏳';
+          btn.style.background = '#7B52D3';
+          btn.style.boxShadow = '0 0 10px #7B52D3';
+          if (feedbackEl) {
+            feedbackEl.style.display = 'block';
+            feedbackEl.innerHTML = '<span style="color:#5426A8;font-weight:600;">🎙️ Listening… Speak value</span>';
+          }
+        };
+
+        _fieldRec.onresult = (event) => {
+          const heard = event.results[0][0].transcript.trim();
+          btn.dataset.active = 'false';
+          btn.innerHTML = '🎙️';
+          btn.style.background = 'linear-gradient(135deg, #5426A8, #7B52D3)';
+          btn.style.boxShadow = '0 2px 6px rgba(84,38,168,0.25)';
+
+          if (feedbackEl) {
+            feedbackEl.style.display = 'block';
+            feedbackEl.innerHTML = `<span style="color:#3A1878;font-weight:600;">Heard: "${heard}"</span>`;
+          }
+
+          let matched = false;
+
+          if (targetType === 'number') {
+            const nums = _findNumbers(heard);
+            if (nums.length > 0) {
+              targetEl.value = nums[0].value;
+              matched = true;
+              if (mode === 'sale') recalc();
+            }
+          } else if (targetType === 'unit') {
+            const u = _findUnit(heard);
+            if (u) {
+              targetEl.value = u.normalised;
+              matched = true;
+            }
+          } else if (targetType === 'product') {
+            const p = _matchProduct(heard);
+            if (p) {
+              targetEl.value = p.id;
+              matched = true;
+            } else {
+              for (let opt of targetEl.options) {
+                if (opt.text.toLowerCase().includes(heard.toLowerCase()) || heard.toLowerCase().includes(opt.text.toLowerCase())) {
+                  targetEl.value = opt.value;
+                  matched = true;
+                  break;
+                }
+              }
+            }
+          } else if (targetType === 'customer' || targetType === 'vendor' || targetType === 'text') {
+            if (heard.length > 0) {
+              targetEl.value = heard;
+              matched = true;
+            }
+          } else if (targetType === 'rating') {
+            const nums = _findNumbers(heard);
+            if (nums.length > 0 && nums[0].value >= 1 && nums[0].value <= 5) {
+              targetEl.value = Math.round(nums[0].value);
+              matched = true;
+            }
+          } else if (targetType === 'payment-mode') {
+            const h = heard.toLowerCase();
+            if (h.includes('cash') || h.includes('nagad') || h.includes('rokad')) {
+              targetEl.value = 'cash'; matched = true;
+            } else if (h.includes('upi') || h.includes('gpay') || h.includes('paytm') || h.includes('phonepe') || h.includes('online')) {
+              targetEl.value = 'upi'; matched = true;
+            } else if (h.includes('cheque') || h.includes('check')) {
+              targetEl.value = 'cheque'; matched = true;
+            }
+          }
+
+          if (matched) {
+            setTimeout(() => {
+              if (feedbackEl) {
+                feedbackEl.innerHTML = `<span style="color:#15803D;font-weight:600;">✓ Updated: "${heard}"</span>`;
+                setTimeout(() => { if (feedbackEl) feedbackEl.style.display = 'none'; }, 2500);
+              }
+            }, 400);
+          } else {
+            setTimeout(() => {
+              if (feedbackEl) {
+                feedbackEl.innerHTML = '<span style="color:#B45309;font-weight:600;">Didn\'t catch that, tap the mic and try again.</span>';
+              }
+            }, 400);
+          }
+        };
+
+        _fieldRec.onerror = (event) => {
+          btn.dataset.active = 'false';
+          btn.innerHTML = '🎙️';
+          btn.style.background = 'linear-gradient(135deg, #5426A8, #7B52D3)';
+          btn.style.boxShadow = '0 2px 6px rgba(84,38,168,0.25)';
+
+          if (event.error === 'not-allowed' || event.error === 'network' || event.error === 'audio-capture') {
+            enableManualFallback();
+            if (feedbackEl) {
+              feedbackEl.style.display = 'block';
+              feedbackEl.innerHTML = `<span style="color:#B45309;">Mic ${event.error}. Keyboard editing enabled.</span>`;
+            }
+          } else if (event.error === 'no-speech') {
+            if (feedbackEl) {
+              feedbackEl.style.display = 'block';
+              feedbackEl.innerHTML = '<span style="color:#B45309;">No speech detected. Tap mic to try again.</span>';
+            }
+          }
+        };
+
+        _fieldRec.onend = () => {
+          btn.dataset.active = 'false';
+          btn.innerHTML = '🎙️';
+          btn.style.background = 'linear-gradient(135deg, #5426A8, #7B52D3)';
+          btn.style.boxShadow = '0 2px 6px rgba(84,38,168,0.25)';
+          _fieldRec = null;
+        };
+
+        try {
+          _fieldRec.start();
+        } catch (_) {
+          enableManualFallback();
+        }
+      });
+    });
+
     // Close handlers
-    const cancelAction = () => { overlay.remove(); if (onCancel) onCancel(); };
+    const cancelAction = () => {
+      stopFieldRec();
+      overlay.remove();
+      if (onCancel) onCancel();
+    };
     document.getElementById('voice-cancel-btn').onclick = cancelAction;
     overlay.addEventListener('click', (e) => { if (e.target === overlay) cancelAction(); });
 
     // Submit handler
     document.getElementById('voice-confirm-form').onsubmit = (e) => {
       e.preventDefault();
+      stopFieldRec();
       const finalData = _collectFormData(card, mode, transcript);
       overlay.remove();
       if (onConfirm) onConfirm(finalData);
@@ -833,62 +1046,79 @@ const VoiceAI = (() => {
     const unitOptions = ['kg', 'g', 'litre', 'ml', 'pcs', 'box', 'packet', 'bag', 'dozen']
       .map(u => `<option value="${u}" ${data.unit === u ? 'selected' : ''}>${u}</option>`).join('');
 
-    const field = (id, labelText, value, type = 'text', extra = '') => `
+    const field = (id, labelText, value, type = 'text', extra = '', fieldType = 'text') => {
+      const isAuto = id === 'vc-outstanding';
+      const bgStyle = isAuto ? 'background:#F9FAFB;color:#DC2626;font-weight:700;' : 'background:#FAF8FF;color:#1F2937;';
+      return `
       <div style="margin-bottom:0.75rem;">
         <label style="display:block;font-size:0.83rem;font-weight:700;color:#374151;margin-bottom:0.25rem;">${labelText}</label>
-        <input id="${id}" type="${type}" value="${value != null ? value : ''}" ${extra}
-          style="width:100%;padding:0.6rem 0.8rem;border:1.5px solid #D4CAF5;border-radius:8px;font-size:0.92rem;outline:none;box-sizing:border-box;"
-          onfocus="this.style.borderColor='#5426A8'" onblur="this.style.borderColor='#D4CAF5'">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <input id="${id}" type="${type}" value="${value != null ? value : ''}" readonly ${extra}
+            style="flex:1;width:100%;padding:0.6rem 0.8rem;border:1.5px solid #D4CAF5;border-radius:8px;font-size:0.92rem;outline:none;box-sizing:border-box;${bgStyle}"
+            onfocus="this.style.borderColor='#5426A8'" onblur="this.style.borderColor='#D4CAF5'">
+          ${!isAuto ? `
+            <button type="button" class="vc-field-mic-btn" data-target="${id}" data-type="${fieldType}" title="Tap to speak and edit"
+              style="width:36px;height:36px;min-width:36px;border-radius:50%;border:none;background:linear-gradient(135deg, #5426A8, #7B52D3);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:0.95rem;box-shadow:0 2px 6px rgba(84,38,168,0.25);transition:transform 0.15s,box-shadow 0.15s;">
+              🎙️
+            </button>
+          ` : ''}
+        </div>
+        <div id="${id}-feedback" style="font-size:0.75rem;margin-top:3px;display:none;min-height:16px;"></div>
       </div>`;
+    };
 
-    const selectField = (id, labelText, options) => `
+    const selectField = (id, labelText, options, fieldType = 'select') => `
       <div style="margin-bottom:0.75rem;">
         <label style="display:block;font-size:0.83rem;font-weight:700;color:#374151;margin-bottom:0.25rem;">${labelText}</label>
-        <select id="${id}"
-          style="width:100%;padding:0.6rem 0.8rem;border:1.5px solid #D4CAF5;border-radius:8px;font-size:0.92rem;outline:none;box-sizing:border-box;">
-          ${options}
-        </select>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <select id="${id}"
+            style="flex:1;width:100%;padding:0.6rem 0.8rem;border:1.5px solid #D4CAF5;border-radius:8px;font-size:0.92rem;outline:none;box-sizing:border-box;background:#FAF8FF;color:#1F2937;pointer-events:none;">
+            ${options}
+          </select>
+          <button type="button" class="vc-field-mic-btn" data-target="${id}" data-type="${fieldType}" title="Tap to speak and edit"
+            style="width:36px;height:36px;min-width:36px;border-radius:50%;border:none;background:linear-gradient(135deg, #5426A8, #7B52D3);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:0.95rem;box-shadow:0 2px 6px rgba(84,38,168,0.25);transition:transform 0.15s,box-shadow 0.15s;">
+            🎙️
+          </button>
+        </div>
+        <div id="${id}-feedback" style="font-size:0.75rem;margin-top:3px;display:none;min-height:16px;"></div>
       </div>`;
 
     if (mode === 'sale') {
       return `
-        ${field('vc-customer', 'Customer Name *', data.customer || '')}
-        ${selectField('vc-product', 'Product *', inventoryOptions || `<option value="">${data.product || 'Select product'}</option>`)}
+        ${field('vc-customer', 'Customer Name *', data.customer || '', 'text', '', 'customer')}
+        ${selectField('vc-product', 'Product *', inventoryOptions || `<option value="">${data.product || 'Select product'}</option>`, 'product')}
         <div style="display:flex;gap:10px;">
-          <div style="flex:1;">${field('vc-qty', 'Quantity *', data.qty != null ? data.qty : 1, 'number', 'min="0.01" step="0.01"')}</div>
-          <div style="width:110px;">${selectField('vc-unit', 'Unit *', unitOptions)}</div>
+          <div style="flex:1;">${field('vc-qty', 'Quantity *', data.qty != null ? data.qty : 1, 'number', 'min="0.01" step="0.01"', 'number')}</div>
+          <div style="width:140px;">${selectField('vc-unit', 'Unit *', unitOptions, 'unit')}</div>
         </div>
         <div style="display:flex;gap:10px;">
-          <div style="flex:1;">${field('vc-total', 'Total Amount ₹ *', data.total || 0, 'number', 'min="0" step="0.01"')}</div>
-          <div style="flex:1;">${field('vc-paid', 'Amount Paid ₹ *', data.paid || 0, 'number', 'min="0" step="0.01"')}</div>
+          <div style="flex:1;">${field('vc-total', 'Total Amount ₹ *', data.total || 0, 'number', 'min="0" step="0.01"', 'number')}</div>
+          <div style="flex:1;">${field('vc-paid', 'Amount Paid ₹ *', data.paid || 0, 'number', 'min="0" step="0.01"', 'number')}</div>
         </div>
-        ${field('vc-outstanding', 'Outstanding Balance ₹ (Auto-calculated)', data.outstanding != null ? data.outstanding : 0, 'number', 'readonly style="background:#F9FAFB;color:#DC2626;font-weight:700;"')}
+        ${field('vc-outstanding', 'Outstanding Balance ₹ (Auto-calculated)', data.outstanding != null ? data.outstanding : 0, 'number', 'style="background:#F9FAFB;color:#DC2626;font-weight:700;"')}
       `;
     }
 
     if (mode === 'stock') {
       return `
-        ${selectField('vc-product', 'Product *', inventoryOptions || `<option value="">${data.product || 'Select product'}</option>`)}
+        ${selectField('vc-product', 'Product *', inventoryOptions || `<option value="">${data.product || 'Select product'}</option>`, 'product')}
         <div style="display:flex;gap:10px;">
-          <div style="flex:1;">${field('vc-qty', 'Quantity *', data.qty || 1, 'number', 'min="0.01" step="0.01"')}</div>
-          <div style="width:110px;">${selectField('vc-unit', 'Unit *', unitOptions)}</div>
+          <div style="flex:1;">${field('vc-qty', 'Quantity *', data.qty || 1, 'number', 'min="0.01" step="0.01"', 'number')}</div>
+          <div style="width:140px;">${selectField('vc-unit', 'Unit *', unitOptions, 'unit')}</div>
         </div>
-        ${field('vc-vendor', 'Vendor / Company Name', data.vendor || '')}
+        ${field('vc-vendor', 'Vendor / Company Name', data.vendor || '', 'text', '', 'vendor')}
       `;
     }
 
     if (mode === 'payment') {
       return `
-        ${field('vc-customer', 'Customer Name *', data.customer || '')}
-        ${field('vc-paid', 'Amount Paid ₹ *', data.paid || '', 'number', 'min="0.01" step="0.01"')}
-        <div style="margin-bottom:0.75rem;">
-          <label style="display:block;font-size:0.83rem;font-weight:700;color:#374151;margin-bottom:0.25rem;">Payment Mode</label>
-          <select id="vc-mode" style="width:100%;padding:0.6rem 0.8rem;border:1.5px solid #D4CAF5;border-radius:8px;font-size:0.92rem;outline:none;">
-            <option value="cash" ${data.mode === 'cash' ? 'selected' : ''}>Cash</option>
-            <option value="upi" ${data.mode === 'upi' ? 'selected' : ''}>UPI / GPay / PhonePe</option>
-            <option value="cheque" ${data.mode === 'cheque' ? 'selected' : ''}>Cheque</option>
-          </select>
-        </div>
+        ${field('vc-customer', 'Customer Name *', data.customer || '', 'text', '', 'customer')}
+        ${field('vc-paid', 'Amount Paid ₹ *', data.paid || '', 'number', 'min="0.01" step="0.01"', 'number')}
+        ${selectField('vc-mode', 'Payment Mode', `
+          <option value="cash" ${data.mode === 'cash' ? 'selected' : ''}>Cash</option>
+          <option value="upi" ${data.mode === 'upi' ? 'selected' : ''}>UPI / GPay / PhonePe</option>
+          <option value="cheque" ${data.mode === 'cheque' ? 'selected' : ''}>Cheque</option>
+        `, 'payment-mode')}
       `;
     }
 
@@ -897,17 +1127,24 @@ const VoiceAI = (() => {
         `<option value="${n}" ${data.rating === n ? 'selected' : ''}>${'★'.repeat(n)}${'☆'.repeat(5-n)} (${n} Star${n > 1 ? 's' : ''})</option>`
       ).join('');
       return `
-        ${field('vc-customer', 'Customer Name *', data.customer || '')}
-        ${selectField('vc-product', 'Product or Service', inventoryOptions || `<option value="">General</option>`)}
-        ${selectField('vc-rating', 'Rating', stars)}
+        ${field('vc-customer', 'Customer Name *', data.customer || '', 'text', '', 'customer')}
+        ${selectField('vc-product', 'Product or Service', inventoryOptions || `<option value="">General</option>`, 'product')}
+        ${selectField('vc-rating', 'Rating', stars, 'rating')}
         <div style="margin-bottom:0.75rem;">
           <label style="display:block;font-size:0.83rem;font-weight:700;color:#374151;margin-bottom:0.25rem;">Feedback Remark</label>
-          <textarea id="vc-comment" rows="3" style="width:100%;padding:0.6rem 0.8rem;border:1.5px solid #D4CAF5;border-radius:8px;font-size:0.92rem;box-sizing:border-box;">${data.comment || ''}</textarea>
+          <div style="display:flex;align-items:flex-start;gap:8px;">
+            <textarea id="vc-comment" rows="3" readonly style="flex:1;width:100%;padding:0.6rem 0.8rem;border:1.5px solid #D4CAF5;border-radius:8px;font-size:0.92rem;box-sizing:border-box;background:#FAF8FF;color:#1F2937;">${data.comment || ''}</textarea>
+            <button type="button" class="vc-field-mic-btn" data-target="vc-comment" data-type="text" title="Tap to speak and edit"
+              style="width:36px;height:36px;min-width:36px;border-radius:50%;border:none;background:linear-gradient(135deg, #5426A8, #7B52D3);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:0.95rem;box-shadow:0 2px 6px rgba(84,38,168,0.25);margin-top:2px;">
+              🎙️
+            </button>
+          </div>
+          <div id="vc-comment-feedback" style="font-size:0.75rem;margin-top:3px;display:none;min-height:16px;"></div>
         </div>
       `;
     }
 
-    return field('vc-raw', 'Raw Text', data._raw || '');
+    return field('vc-raw', 'Raw Text', data._raw || '', 'text', '', 'text');
   }
 
   function _collectFormData(card, mode, transcript) {
