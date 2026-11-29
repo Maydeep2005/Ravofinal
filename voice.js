@@ -154,6 +154,14 @@ const VoiceAI = (() => {
       return;
     }
 
+    // Safely abort and reset any existing or stale recognition instance
+    if (_recognition) {
+      try {
+        _recognition.abort();
+      } catch (e) {}
+      _recognition = null;
+    }
+
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     try {
       _recognition = new SpeechRec();
@@ -206,6 +214,13 @@ const VoiceAI = (() => {
     _recognition.onerror = (event) => {
       _isListening = false;
       _updateMicUI(false);
+      _recognition = null;
+
+      if (event.error === 'aborted') {
+        _showTranscriptBox('ℹ️ Speech recognition stopped.', false);
+        return;
+      }
+
       const msg = {
         'no-speech': 'No speech was detected. Please try again or use the presets.',
         'audio-capture': 'Microphone not detected. Please verify your audio hardware.',
@@ -220,6 +235,7 @@ const VoiceAI = (() => {
     _recognition.onend = () => {
       _isListening = false;
       _updateMicUI(false);
+      _recognition = null;
     };
 
     try {
@@ -227,6 +243,7 @@ const VoiceAI = (() => {
     } catch (e) {
       _isListening = false;
       _updateMicUI(false);
+      _recognition = null;
       _showFallback(mode, callback, 'Microphone start error. Simulated voice enabled.');
     }
   }
