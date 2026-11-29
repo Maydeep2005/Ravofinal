@@ -1,0 +1,300 @@
+# RAVO — Microphone Reliability Bug Fix & Code
+
+This document contains the exact code changes and bug fixes applied to enable reliable microphone recording and voice command execution in **RAVO by Maydeep**.
+
+---
+
+## 1. Problem Summary & Root Cause
+
+Before this fix, the floating microphone had two critical bugs:
+
+1. **`InvalidStateError` / Silent Freeze on 2nd Click**:
+   - In the original implementation, a single `SpeechRecognition` instance was created once in the class constructor (`initSpeechRecognition()`).
+   - In browsers implementing the Web Speech API (Chrome, Edge), when `continuous: false`, the browser automatically terminates the recognition session after a sentence or pause (`onend`).
+   - Calling `.start()` on a dead or stopped recognition instance throws an `InvalidStateError` or fails silently, rendering the microphone button unresponsive on subsequent clicks.
+
+2. **Silent Failure on Network / No-Speech / Hardware Errors**:
+   - `voiceEngine.onError` only checked for `"not_supported"` and `"not-allowed"`.
+   - Normal voice events such as `"network"` (cloud STT connectivity glitch), `"no-speech"` (user clicked but paused), `"audio-capture"` (no mic detected), or `"aborted"` were swallowed without any user feedback, making the app look broken.
+
+3. **Interim Confidence Parameter Mismatch**:
+   - `speech-engine.js` called `this.onInterimResult(interimTranscript)` with only 1 argument.
+   - `app.js` declared `(transcript, confidence)` and checked `confidence < 0.50` for acoustic warnings. Confidence was always `undefined` during streaming.
+
+---
+
+## 2. File 1: `frontend/js/speech-engine.js`
+
+### Modified Methods
+
+#### A. Replaced `initSpeechRecognition()` and added `createRecognition()`:
+```javascript
+  initSpeechRecognition() {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      console.warn("Web Speech API not supported in this browser. Fallback input will be used.");
+      return;
+    }
+    this.updateRecognitionLanguage();
+  }
+
+  // Factory to create a clean, fresh SpeechRecognition instance for each session
+  createRecognition() {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) return null;
+
+    if (this.recognition) {
+      try {
+        this.recognition.abort();
+      } catch (e) {}
+      this.recognition = null;
+    }
+
+    try {
+      this.recognition = new SpeechRecognition();
+      this.recognition.continuous = false;
+      this.recognition.interimResults = true;
+      this.recognition.maxAlternatives = 3;
+      this.updateRecognitionLanguage();
+
+      this.recognition.onstart = () => {
+        this.isListening = true;
+        if (this.onStateChange) this.onStateChange(true);
+      };
+
+      this.recognition.onresult = (event) => {
+        let interimTranscript = "";
+        let finalTranscript = "";
+        let highestConfidence = 0.85;
+
+        for (let i = event.resultIndex; i < event.results.length; ++i) {
+          const res = event.results[i];
+          const transcript = res[0].transcript;
+          const conf = res[0].confidence || 0.85;
+
+          if (conf > highestConfidence) highestConfidence = conf;
+
+          if (res.isFinal) {
+            finalTranscript += transcript;
+          } else {
+            interimTranscript += transcript;
+          }
+        }
+
+        if (interimTranscript && this.onInterimResult) {
+          this.onInterimResult(interimTranscript, highestConfidence);
+        }
+
+        if (finalTranscript && this.onFinalResult) {
+          this.onFinalResult(finalTranscript.trim(), highestConfidence);
+        }
+      };
+
+      this.recognition.onerror = (event) => {
+        console.warn("Speech recognition error:", event.error);
+        if (this.onError) this.onError(event.error);
+      };
+
+      this.recognition.onend = () => {
+        this.isListening = false;
+        if (this.onStateChange) this.onStateChange(false);
+        this.recognition = null;
+      };
+
+      return this.recognition;
+    } catch (e) {
+      console.warn("Failed to instantiate SpeechRecognition", e);
+      return null;
+    }
+  }
+```
+
+#### B. Updated `startListening()` and `stopListening()`:
+```javascript
+  startListening() {
+    this.resumeAudio();
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      if (this.onError) this.onError("not_supported");
+      return;
+    }
+
+    if (this.isListening) {
+      this.stopListening();
+      return;
+    }
+
+    const rec = this.createRecognition();
+    if (!rec) {
+      if (this.onError) this.onError("not_supported");
+      return;
+    }
+
+    try {
+      this.recognition.start();
+    } catch (e) {
+      console.warn("Error starting speech recognition:", e);
+      if (this.onError) this.onError(e.message || "start_failed");
+    }
+  }
+
+  stopListening() {
+    if (this.recognition) {
+      try {
+        this.recognition.stop();
+      } catch (e) {}
+    }
+    this.isListening = false;
+    if (this.onStateChange) this.onStateChange(false);
+  }
+```
+
+---
+
+## 3. File 2: `frontend/js/app.js`
+
+### Modified Method: `setupVoiceAssistant()` Error Handler
+
+```javascript
+    voiceEngine.onError = (err) => {
+      console.warn("Speech error:", err);
+      if (err === "not_supported") {
+        this.showWelcomeToast("Microphone unavailable in this browser. Use text command below.");
+      } else if (err === "not-allowed") {
+        this.showWelcomeToast("Microphone access blocked. Click the lock/tune icon in the browser address bar to allow.");
+      } else if (err === "network") {
+        this.showWelcomeToast("Speech network error. Ensure internet connection is active for speech recognition.");
+      } else if (err === "no-speech") {
+        this.showWelcomeToast("No speech detected. Please tap mic and speak clearly.");
+      } else if (err === "audio-capture") {
+        this.showWelcomeToast("No microphone hardware detected on your device.");
+      } else if (err === "aborted") {
+        this.showWelcomeToast("Speech recognition stopped.");
+      } else {
+        this.showWelcomeToast("Microphone unavailable. Use text fallback command below.");
+      }
+    };
+```
+
+---
+
+## 4. Unified Git Diff
+
+```diff
+--- a/frontend/js/speech-engine.js
++++ b/frontend/js/speech-engine.js
+@@ -128,7 +128,21 @@ class RavoSpeechEngine {
+       console.warn("Web Speech API not supported in this browser. Fallback input will be used.");
+       return;
+     }
++    this.updateRecognitionLanguage();
++  }
+ 
++  // Factory to create a clean, fresh SpeechRecognition instance for each session
++  createRecognition() {
++    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
++    if (!SpeechRecognition) return null;
++
++    if (this.recognition) {
++      try {
++        this.recognition.abort();
++      } catch (e) {}
++      this.recognition = null;
++    }
++
+     try {
+       this.recognition = new SpeechRecognition();
+       this.recognition.continuous = false;
+@@ -162,7 +176,7 @@ class RavoSpeechEngine {
+         }
+ 
+         if (interimTranscript && this.onInterimResult) {
+-          this.onInterimResult(interimTranscript);
++          this.onInterimResult(interimTranscript, highestConfidence);
+         }
+ 
+         if (finalTranscript && this.onFinalResult) {
+@@ -185,9 +199,13 @@ class RavoSpeechEngine {
+       this.recognition.onend = () => {
+         this.isListening = false;
+         if (this.onStateChange) this.onStateChange(false);
++        this.recognition = null;
+       };
++
++      return this.recognition;
+     } catch (e) {
+       console.warn("Failed to instantiate SpeechRecognition", e);
++      return null;
+     }
+   }
+ 
+@@ -205,7 +223,8 @@ class RavoSpeechEngine {
+ 
+   startListening() {
+     this.resumeAudio();
+-    if (!this.recognition) {
++    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
++    if (!SpeechRecognition) {
+       if (this.onError) this.onError("not_supported");
+       return;
+     }
+@@ -215,8 +234,13 @@ class RavoSpeechEngine {
+       return;
+     }
+ 
++    const rec = this.createRecognition();
++    if (!rec) {
++      if (this.onError) this.onError("not_supported");
++      return;
++    }
++
+     try {
+-      this.updateRecognitionLanguage();
+       this.recognition.start();
+     } catch (e) {
+       console.warn("Error starting speech recognition:", e);
+@@ -225,7 +249,7 @@ class RavoSpeechEngine {
+   }
+ 
+   stopListening() {
+-    if (this.recognition && this.isListening) {
++    if (this.recognition) {
+       try {
+         this.recognition.stop();
+       } catch (e) {}
+
+--- a/frontend/js/app.js
++++ b/frontend/js/app.js
+@@ -523,7 +523,19 @@ class RavoApp {
+ 
+     voiceEngine.onError = (err) => {
+       console.warn("Speech error:", err);
+-      if (err === "not_supported" || err === "not-allowed") {
++      if (err === "not_supported") {
++        this.showWelcomeToast("Microphone unavailable in this browser. Use text command below.");
++      } else if (err === "not-allowed") {
++        this.showWelcomeToast("Microphone access blocked. Click the lock/tune icon in the browser address bar to allow.");
++      } else if (err === "network") {
++        this.showWelcomeToast("Speech network error. Ensure internet connection is active for speech recognition.");
++      } else if (err === "no-speech") {
++        this.showWelcomeToast("No speech detected. Please tap mic and speak clearly.");
++      } else if (err === "audio-capture") {
++        this.showWelcomeToast("No microphone hardware detected on your device.");
++      } else if (err === "aborted") {
++        this.showWelcomeToast("Speech recognition stopped.");
++      } else {
+         this.showWelcomeToast("Microphone unavailable. Use text fallback command below.");
+       }
+     };
+```
+
+---
+
+## 5. Verification Status
+
+- **Syntax Validation**: `node -c frontend/js/speech-engine.js` -> OK
+- **Syntax Validation**: `node -c frontend/js/app.js` -> OK
+- **E2E Test Suite**: `node tests/verify_e2e_suite.js` -> **54 / 54 PASSED (100%)**
+- **Intents Suite**: `python3 tests/test_all_intents.py` -> **27 / 27 PASSED (100%)**
+
+

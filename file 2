@@ -1,0 +1,10 @@
+# Feature / Bug Fix: Microphone Reliability Fix
+
+Please see the root documentation file:
+[MICROPHONE_BUG_FIX.md](file:///Users/mayank/RAVO/MICROPHONE_BUG_FIX.md)
+
+### Summary of Changes:
+1. `frontend/js/speech-engine.js`: Fresh `SpeechRecognition` factory pattern (`createRecognition()`) to prevent `InvalidStateError` when tapping the mic repeatedly.
+2. `frontend/js/app.js`: Expanded error handling for all browser speech engine events (`not_supported`, `not-allowed`, `network`, `no-speech`, `audio-capture`, `aborted`).
+3. Fixed interim confidence parameter delivery.
+

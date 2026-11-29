@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ravo – Worker View</title>
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    /* Worker-dashboard specific overrides */
+    .worker-layout {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background: var(--gray-50);
+    }
+
+    .worker-header {
+      background: linear-gradient(135deg, var(--purple) 0%, var(--purple-light) 100%);
+      color: #fff;
+      padding: 0 1.5rem;
+      height: var(--header-h);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      box-shadow: var(--shadow-md);
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+
+    .worker-header .brand {
+      font-size: 1.3rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .worker-header .user-info {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+    }
+
+    .worker-header .worker-badge {
+      background: rgba(255,255,255,0.2);
+      border-radius: var(--radius-full);
+      padding: 0.25rem 0.75rem;
+      font-size: 0.85rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .worker-main {
+      flex: 1;
+      max-width: 720px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 1.5rem 1rem 2rem;
+    }
+
+    .section-title {
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--purple);
+      margin-bottom: 1.25rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    /* Mic button – large, prominent */
+    .mic-area {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.75rem;
+      margin-bottom: 1.75rem;
+    }
+
+    .mic-btn {
+      width: 88px;
+      height: 88px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--purple) 0%, var(--purple-light) 100%);
+      border: none;
+      color: #fff;
+      font-size: 2.2rem;
+      cursor: pointer;
+      box-shadow: var(--shadow-purple);
+      transition: transform 0.2s, box-shadow 0.2s;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .mic-btn:hover { transform: scale(1.06); }
+    .mic-btn:active { transform: scale(0.96); }
+
+    .mic-btn.active {
+      background: linear-gradient(135deg, #EF4444 0%, #DC2626 100%);
+      box-shadow: 0 0 0 0 rgba(239,68,68,0.5);
+      animation: micPulse 1.2s infinite;
+    }
+
+    @keyframes micPulse {
+      0%   { box-shadow: 0 0 0 0 rgba(239,68,68,0.5); }
+      70%  { box-shadow: 0 0 0 20px rgba(239,68,68,0); }
+      100% { box-shadow: 0 0 0 0 rgba(239,68,68,0); }
+    }
+
+    .mic-hint {
+      font-size: 0.85rem;
+      color: var(--gray-400);
+      text-align: center;
+    }
+
+    /* Manual stock form */
+    .stock-form-card {
+      background: #fff;
+      border-radius: var(--radius-lg);
+      padding: 1.5rem;
+      box-shadow: var(--shadow-md);
+      margin-bottom: 1.5rem;
+    }
+
+    .form-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+    }
+
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+      margin-bottom: 1rem;
+    }
+
+    .form-group label {
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--gray-800);
+    }
+
+    .form-group input,
+    .form-group select {
+      padding: 0.6rem 0.75rem;
+      border: 1.5px solid var(--gray-200);
+      border-radius: var(--radius-md);
+      font-size: 0.95rem;
+      outline: none;
+      transition: border-color 0.2s;
+      background: #fff;
+    }
+
+    .form-group input:focus,
+    .form-group select:focus {
+      border-color: var(--purple);
+    }
+
+    .btn-submit {
+      width: 100%;
+      padding: 0.85rem;
+      background: linear-gradient(135deg, var(--purple), var(--purple-light));
+      color: #fff;
+      border: none;
+      border-radius: var(--radius-md);
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.2s, transform 0.1s;
+    }
+
+    .btn-submit:hover { opacity: 0.92; }
+    .btn-submit:active { transform: scale(0.98); }
+
+    /* Today's entries table */
+    .entries-card {
+      background: #fff;
+      border-radius: var(--radius-lg);
+      padding: 1.25rem 1.5rem;
+      box-shadow: var(--shadow-md);
+    }
+
+    .entries-card h3 {
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--purple);
+      margin-bottom: 1rem;
+    }
+
+    .entries-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+    }
+
+    .entries-table th {
+      text-align: left;
+      padding: 0.6rem 0.75rem;
+      background: var(--lavender);
+      color: var(--purple);
+      font-weight: 600;
+      border-bottom: 2px solid var(--lavender-mid);
+    }
+
+    .entries-table td {
+      padding: 0.6rem 0.75rem;
+      border-bottom: 1px solid var(--gray-100);
+      color: var(--gray-800);
+    }
+
+    .entries-table tr:last-child td { border-bottom: none; }
+    .entries-table tr:hover td { background: var(--gray-50); }
+
+    .empty-state {
+      text-align: center;
+      padding: 2rem;
+      color: var(--gray-400);
+    }
+
+    .empty-state .icon { font-size: 2.5rem; margin-bottom: 0.5rem; }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 1.5rem;
+      left: 50%;
+      transform: translateX(-50%) translateY(100px);
+      background: var(--gray-800);
+      color: #fff;
+      padding: 0.75rem 1.5rem;
+      border-radius: var(--radius-full);
+      font-size: 0.9rem;
+      z-index: 9000;
+      transition: transform 0.3s ease;
+      white-space: nowrap;
+    }
+
+    .toast.show { transform: translateX(-50%) translateY(0); }
+    .toast.success { background: var(--success); }
+    .toast.error { background: var(--danger); }
+
+    @media (max-width: 480px) {
+      .form-row { grid-template-columns: 1fr; }
+      .worker-main { padding: 1rem 0.75rem; }
+    }
+  </style>
+</head>
+<body>
+  <div class="worker-layout">
+
+    <!-- Header -->
+    <header class="worker-header">
+      <div class="brand">
+        <span>📦</span>
+        <span>Ravo – Worker View</span>
+        <span style="font-size:0.75rem;background:rgba(255,255,255,0.2);padding:2px 8px;border-radius:12px;font-weight:500;">by Maydeep</span>
+      </div>
+      <div class="user-info">
+        <a href="owner-dashboard.html" class="btn btn-sm" style="background:#fff;color:#5426A8;font-weight:700;border:none;border-radius:8px;padding:0.4rem 0.8rem;text-decoration:none;font-size:0.84rem;" title="Switch to Owner View">
+          👑 Switch to Owner
+        </a>
+        <select id="workerLangSelect" style="padding:5px 8px;border-radius:8px;border:none;background:#FAF8FF;color:#5426A8;font-weight:600;font-size:0.84rem;cursor:pointer;">
+          <option value="en">English</option>
+          <option value="hi">हिंदी</option>
+          <option value="gu">ગુજરાતી</option>
+        </select>
+        <div class="worker-badge" id="worker-name-badge">
+          <span>👷</span>
+          <span id="worker-name-label">Worker</span>
+        </div>
+        <button class="btn btn-sm" onclick="handleLogout()"
+          style="background:rgba(255,255,255,0.2);color:#fff;border:none;border-radius:8px;padding:0.4rem 0.9rem;cursor:pointer;font-size:0.88rem;">
+          Logout
+        </button>
+      </div>
+    </header>
+
+    <!-- Main content -->
+    <main class="worker-main">
+
+      <div class="section-title">
+        📥 Record Incoming Stock
+      </div>
+
+      <!-- Mic area -->
+      <div class="mic-area">
+        <button class="mic-btn" id="mic-btn" onclick="handleMicClick()" title="Click to speak">
+          🎤
+        </button>
+        <p class="mic-hint" id="mic-hint">Tap to record stock by voice<br>
+          <small>e.g. "50 kg atta delivery aayi, Rajdhani se"</small>
+        </p>
+        <!-- Quick Worker Speech Presets -->
+        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:6px;">
+          <button type="button" class="btn btn-sm" onclick="triggerWorkerPreset(0)" style="background:#EDE9FB;color:#5426A8;border:1px solid #D4CAF5;border-radius:20px;font-size:0.75rem;font-weight:600;padding:4px 10px;cursor:pointer;">
+            🗣️ "50 kg Atta delivery aayi Rajdhani Flour Mills se"
+          </button>
+          <button type="button" class="btn btn-sm" onclick="triggerWorkerPreset(1)" style="background:#EDE9FB;color:#5426A8;border:1px solid #D4CAF5;border-radius:20px;font-size:0.75rem;font-weight:600;padding:4px 10px;cursor:pointer;">
+            🗣️ "Parle-G 20 box received from Amul vendor"
+          </button>
+          <button type="button" class="btn btn-sm" onclick="triggerWorkerPreset(2)" style="background:#EDE9FB;color:#5426A8;border:1px solid #D4CAF5;border-radius:20px;font-size:0.75rem;font-weight:600;padding:4px 10px;cursor:pointer;">
+            🗣️ "10 litre Oil aavyu Ruchi Oil thi"
+          </button>
+        </div>
+      </div>
+
+      <!-- Manual / confirmed stock entry form -->
+      <div class="stock-form-card">
+        <h3 style="color:var(--purple);font-size:1rem;font-weight:700;margin-bottom:1rem;">
+          📝 Stock Entry Form
+        </h3>
+        <form id="stock-form" onsubmit="handleStockSubmit(event)">
+          <div class="form-group">
+            <label for="f-product">Product Name *</label>
+            <select id="f-product" required>
+              <option value="">— Select product —</option>
+            </select>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="f-qty">Quantity *</label>
+              <input type="number" id="f-qty" min="0.01" step="0.01" placeholder="e.g. 50" required>
+            </div>
+            <div class="form-group">
+              <label for="f-unit">Unit *</label>
+              <select id="f-unit" required>
+                <option value="kg">kg</option>
+                <option value="g">g</option>
+                <option value="L">Litre (L)</option>
+                <option value="ml">ml</option>
+                <option value="pcs">pcs</option>
+                <option value="box">box</option>
+                <option value="pkt">packet</option>
+                <option value="bag">bag</option>
+                <option value="dozen">dozen</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="f-vendor">Vendor / Company Name</label>
+            <input type="text" id="f-vendor" placeholder="e.g. Rajdhani Flour Mills" list="vendor-list">
+            <datalist id="vendor-list"></datalist>
+          </div>
+
+          <div class="form-group">
+            <label for="f-datetime">Date &amp; Time</label>
+            <input type="datetime-local" id="f-datetime" readonly
+              style="background:var(--gray-50);cursor:not-allowed;">
+          </div>
+
+          <div class="form-group">
+            <label for="f-notes">Notes (optional)</label>
+            <input type="text" id="f-notes" placeholder="Any additional remarks">
+          </div>
+
+          <button type="submit" class="btn-submit">✓ Add Stock Entry</button>
+        </form>
+      </div>
+
+      <!-- Today's entries -->
+      <div class="entries-card">
+        <h3>📋 My Entries Today</h3>
+        <div id="entries-container">
+          <div class="empty-state">
+            <div class="icon">📭</div>
+            <div>No entries yet today</div>
+          </div>
+        </div>
+      </div>
+
+    </main>
+  </div>
+
+  <!-- Scripts -->
+  <script src="data.js"></script>
+  <script src="auth.js"></script>
+  <script src="voice.js"></script>
+  <script src="worker.js"></script>
+
+  <!-- Toast element -->
+  <div id="toast" class="toast"></div>
+</body>
+</html>

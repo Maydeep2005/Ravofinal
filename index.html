@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ravo — Login</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    /* ── Login-page-specific overrides ───────────────────── */
+    body { background: none; }
+
+    .login-page {
+      background: linear-gradient(145deg, #3A1878 0%, #5426A8 55%, #7B52D3 100%);
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* Decorative blobs */
+    .login-page::before,
+    .login-page::after {
+      content: '';
+      position: absolute;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.05);
+      pointer-events: none;
+    }
+    .login-page::before { width: 400px; height: 400px; top: -100px; right: -80px; }
+    .login-page::after  { width: 300px; height: 300px; bottom: -60px; left: -60px; }
+
+    /* Card polish */
+    .login-card {
+      position: relative;
+      z-index: 1;
+      border: 1px solid rgba(255,255,255,0.08);
+    }
+
+    /* Subtle powered-by footer */
+    .login-footer {
+      text-align: center;
+      color: rgba(255,255,255,0.45);
+      font-size: 0.75rem;
+      margin-top: 1.25rem;
+      position: relative;
+      z-index: 1;
+    }
+
+    /* Back to roles link */
+    .back-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      font-size: 0.82rem;
+      color: var(--gray-400);
+      cursor: pointer;
+      background: none;
+      border: none;
+      padding: 0;
+      font-family: var(--font);
+      margin-bottom: 0.75rem;
+    }
+    .back-link:hover { color: var(--purple); }
+
+    /* Lang strip (shown on login & after login) */
+    #lang-strip {
+      display: flex;
+      justify-content: center;
+      gap: 0.5rem;
+      margin-top: 1.25rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--gray-200);
+    }
+
+    .lang-pill {
+      padding: 0.3rem 0.9rem;
+      border-radius: var(--radius-full);
+      font-size: 0.8rem;
+      font-weight: 600;
+      border: 1.5px solid var(--gray-200);
+      background: var(--white);
+      color: var(--gray-600);
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+    .lang-pill:hover { border-color: var(--purple-light); color: var(--purple); }
+    .lang-pill.active { background: var(--purple); color: var(--white); border-color: var(--purple); }
+
+    /* Password toggle */
+    .pw-wrap {
+      position: relative;
+    }
+    .pw-wrap .form-control { padding-right: 2.5rem; }
+    .pw-toggle {
+      position: absolute;
+      right: 0.7rem; top: 50%;
+      transform: translateY(-50%);
+      background: none; border: none;
+      cursor: pointer; font-size: 1rem;
+      color: var(--gray-400); padding: 0;
+      line-height: 1;
+    }
+    .pw-toggle:hover { color: var(--purple); }
+
+    /* Toast (standalone, no page shell) */
+    .toast-container { top: 1rem; right: 1rem; }
+
+    /* Role badge on form title */
+    .role-badge {
+      display: inline-flex; align-items: center; gap: 0.3rem;
+      padding: 0.2rem 0.6rem;
+      border-radius: var(--radius-full);
+      font-size: 0.72rem;
+      font-weight: 700;
+      background: var(--lavender);
+      color: var(--purple);
+      text-transform: uppercase;
+    }
+
+    /* Worker invite field */
+    #invite-group { display: none; }
+
+    /* Loading state on submit btn */
+    #submit-btn.loading { pointer-events: none; opacity: 0.75; }
+    #submit-btn.loading::after {
+      content: '';
+      display: inline-block;
+      width: 14px; height: 14px;
+      border: 2px solid rgba(255,255,255,0.5);
+      border-top-color: white;
+      border-radius: 50%;
+      animation: spin 0.6s linear infinite;
+      margin-left: 0.5rem;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+
+<!-- ══════════════════════════════════════════════════════════
+     LOGIN PAGE
+══════════════════════════════════════════════════════════ -->
+<div class="login-page" id="app">
+
+  <div>
+    <!-- ── Brand card ──────────────────────────────────────── -->
+    <div class="login-card" id="login-card">
+
+      <!-- Logo -->
+      <div class="login-logo">
+        <div class="logo-icon">🛒</div>
+        <h1>Ravo</h1>
+        <p class="tagline">by Maydeep &nbsp;·&nbsp; Smart Shop Manager</p>
+      </div>
+
+      <!-- ── Step 1: Choose role ───────────────────────────── -->
+      <div id="role-chooser">
+        <p class="text-center text-muted mb-4" style="font-size:0.88rem;">
+          Welcome! Select your login type to continue.
+        </p>
+
+        <div class="login-role-buttons">
+          <button class="btn-role btn-role-owner" onclick="showLoginForm('owner')">
+            <span style="font-size:1.3rem;">👑</span>
+            Owner Login
+          </button>
+          <button class="btn-role btn-role-worker" onclick="showLoginForm('worker')">
+            <span style="font-size:1.3rem;">👷</span>
+            Worker Login
+          </button>
+        </div>
+
+        <!-- Demo credentials -->
+        <div class="demo-creds">
+          <p style="margin-bottom:0.4rem;font-weight:600;color:var(--purple);">⚡ One-Click Demo Access</p>
+          <div style="display:flex;gap:0.5rem;justify-content:center;flex-wrap:wrap;margin-bottom:0.4rem;">
+            <button type="button" class="btn btn-sm btn-primary" style="padding:0.35rem 0.8rem;font-size:0.8rem;" onclick="quickLogin('owner')">👑 Enter as Owner</button>
+            <button type="button" class="btn btn-sm btn-secondary" style="padding:0.35rem 0.8rem;font-size:0.8rem;" onclick="quickLogin('worker')">👷 Enter as Worker</button>
+          </div>
+          <p style="margin-bottom:0.2rem;font-size:0.75rem;color:var(--gray-600);">
+            <strong>Owner:</strong> <code>owner</code> / <code>owner123</code> &nbsp;|&nbsp; <strong>Worker:</strong> <code>worker</code> / <code>worker123</code>
+          </p>
+          <p style="margin-bottom:0;font-size:0.75rem;color:var(--gray-600);">
+            Worker Invitation Code: <code>RAVO2024</code>
+          </p>
+        </div>
+      </div>
+
+      <!-- ── Step 2: Login form (injected by JS) ───────────── -->
+      <div class="login-form-panel" id="login-form-panel">
+
+        <button class="back-link" onclick="backToRoles()">
+          ← Back
+        </button>
+
+        <div class="form-title" id="form-title">
+          <!-- filled by JS -->
+        </div>
+
+        <!-- Mode tabs: Login / Register (workers only) -->
+        <div class="tabs" id="form-tabs" style="margin-bottom:1rem;">
+          <button class="tab-btn active" id="tab-login"   onclick="switchTab('login')">Sign In</button>
+          <button class="tab-btn"        id="tab-register" onclick="switchTab('register')" style="display:none;">Register</button>
+        </div>
+
+        <!-- Demo hint -->
+        <div class="demo-creds" id="demo-hint">
+          <!-- filled by JS -->
+        </div>
+
+        <!-- Form fields -->
+        <form id="auth-form" onsubmit="handleSubmit(event)" autocomplete="off" novalidate>
+
+          <!-- Username -->
+          <div class="form-group">
+            <label class="form-label" for="username">
+              Username <span class="required">*</span>
+            </label>
+            <input id="username" class="form-control" type="text"
+                   placeholder="Enter username"
+                   autocomplete="username" required />
+          </div>
+
+          <!-- Display name (register only) -->
+          <div class="form-group" id="name-group" style="display:none;">
+            <label class="form-label" for="display-name">
+              Your Name <span class="required">*</span>
+            </label>
+            <input id="display-name" class="form-control" type="text"
+                   placeholder="e.g. Ravi Kumar" />
+          </div>
+
+          <!-- Password -->
+          <div class="form-group">
+            <label class="form-label" for="password">
+              Password <span class="required">*</span>
+            </label>
+            <div class="pw-wrap">
+              <input id="password" class="form-control" type="password"
+                     placeholder="Enter password"
+                     autocomplete="current-password" required />
+              <button type="button" class="pw-toggle" onclick="togglePw()" id="pw-eye">👁</button>
+            </div>
+          </div>
+
+          <!-- Invite code (worker register only) -->
+          <div class="form-group" id="invite-group">
+            <label class="form-label" for="invite-code">
+              Invite Code <span class="required">*</span>
+            </label>
+            <input id="invite-code" class="form-control" type="text"
+                   placeholder="Ask your owner for the code"
+                   maxlength="12" style="text-transform:uppercase;" />
+            <span class="form-hint">Your owner will give you this code.</span>
+          </div>
+
+          <!-- Error message -->
+          <p class="form-error" id="form-error" style="display:none;margin-bottom:0.75rem;"></p>
+
+          <!-- Submit -->
+          <button type="submit" class="btn btn-primary w-full btn-lg" id="submit-btn">
+            Sign In
+          </button>
+
+        </form>
+
+        <!-- Worker: toggle register -->
+        <p class="text-center mt-3" id="register-toggle" style="font-size:0.82rem;display:none;">
+          New worker?
+          <button style="background:none;border:none;color:var(--purple);cursor:pointer;font-weight:600;font-family:var(--font);"
+                  onclick="switchTab('register')">Create account →</button>
+        </p>
+
+      </div><!-- /.login-form-panel -->
+
+      <!-- Language selector (shown after login success) -->
+      <div id="lang-strip">
+        <span style="font-size:0.8rem;color:var(--gray-400);align-self:center;">Language:</span>
+        <button class="lang-pill active" onclick="pickLang('en', this)">EN</button>
+        <button class="lang-pill"        onclick="pickLang('hi', this)">हिन्दी</button>
+        <button class="lang-pill"        onclick="pickLang('gu', this)">ગુજ</button>
+      </div>
+
+    </div><!-- /.login-card -->
+
+    <p class="login-footer">Ravo v1.0 &nbsp;·&nbsp; © 2024 Maydeep. All rights reserved.</p>
+  </div>
+
+</div><!-- /#app -->
+
+<!-- Toast container -->
+<div class="toast-container" id="toast-container"></div>
+
+<!-- Scripts: data first, then auth, then page logic -->
+<script src="data.js"></script>
+<script src="auth.js"></script>
+<script>
+// ── State ──────────────────────────────────────────────────
+let currentRole = null;  // 'owner' | 'worker'
+let currentTab  = 'login';
+
+// ── Redirect if already logged in ─────────────────────────
+(function() {
+  if (Auth.isLoggedIn()) {
+    const user = Auth.getUser();
+    redirectToApp(user.role);
+  }
+})();
+
+// ── Show login form for chosen role ───────────────────────
+function showLoginForm(role) {
+  currentRole = role;
+  document.getElementById('role-chooser').style.display    = 'none';
+  document.getElementById('login-form-panel').classList.add('active');
+
+  // Form title
+  const isOwner = role === 'owner';
+  document.getElementById('form-title').innerHTML =
+    `<span style="font-size:1.3rem;">${isOwner ? '👑' : '👷'}</span>
+     ${isOwner ? 'Owner' : 'Worker'} Sign In
+     <span class="role-badge ml-auto">${isOwner ? 'Owner' : 'Worker'}</span>`;
+
+  // Demo hint
+  const hint = isOwner
+    ? '<strong>Demo:</strong> username <code>owner</code> · password <code>owner123</code>'
+    : '<strong>Demo:</strong> username <code>worker</code> · password <code>worker123</code>';
+  document.getElementById('demo-hint').innerHTML = hint;
+
+  // Worker can register
+  if (!isOwner) {
+    document.getElementById('tab-register').style.display = '';
+    document.getElementById('register-toggle').style.display = '';
+  }
+
+  // Reset to login tab
+  switchTab('login');
+  
+  // Pre-fill demo credentials for convenience
+  document.getElementById('username').value = isOwner ? 'owner' : 'worker';
+  document.getElementById('password').value = isOwner ? 'owner123' : 'worker123';
+  document.getElementById('username').focus();
+}
+
+// ── One-Click Quick Login ──────────────────────────────────
+function quickLogin(role) {
+  showLoginForm(role);
+  const fakeEvent = { preventDefault: () => {} };
+  handleSubmit(fakeEvent);
+}
+
+// ── Back to role chooser ───────────────────────────────────
+function backToRoles() {
+  currentRole = null;
+  document.getElementById('role-chooser').style.display    = '';
+  document.getElementById('login-form-panel').classList.remove('active');
+  document.getElementById('form-error').style.display = 'none';
+  document.getElementById('auth-form').reset();
+}
+
+// ── Switch login/register tabs ─────────────────────────────
+function switchTab(tab) {
+  currentTab = tab;
+  const isRegister = tab === 'register';
+
+  document.getElementById('tab-login').classList.toggle('active', !isRegister);
+  document.getElementById('tab-register').classList.toggle('active', isRegister);
+
+  document.getElementById('name-group').style.display    = isRegister ? '' : 'none';
+  document.getElementById('invite-group').style.display  = isRegister ? '' : 'none';
+  document.getElementById('submit-btn').textContent      = isRegister ? 'Create Account' : 'Sign In';
+
+  document.getElementById('form-error').style.display = 'none';
+}
+
+// ── Handle form submit ────────────────────────────────────
+function handleSubmit(e) {
+  e.preventDefault();
+  const btn = document.getElementById('submit-btn');
+  const errEl = document.getElementById('form-error');
+  errEl.style.display = 'none';
+
+  const username = document.getElementById('username').value.trim();
+  const password = document.getElementById('password').value.trim();
+
+  btn.classList.add('loading');
+
+  // Slight delay for UX
+  setTimeout(() => {
+    let result;
+
+    if (currentTab === 'register' && currentRole === 'worker') {
+      const name       = document.getElementById('display-name').value.trim();
+      const inviteCode = document.getElementById('invite-code').value.trim();
+      result = Auth.registerWorker(username, password, name, inviteCode);
+    } else {
+      result = Auth.login(username, password, currentRole);
+    }
+
+    btn.classList.remove('loading');
+
+    if (!result.success) {
+      errEl.textContent   = result.error;
+      errEl.style.display = '';
+      return;
+    }
+
+    // Success — show lang selector briefly then redirect
+    showToast('success', 'Welcome, ' + result.user.name + '!', 'Logged in successfully.');
+    document.getElementById('lang-strip').style.display = 'flex';
+    syncLangPills();
+
+    setTimeout(() => redirectToApp(result.user.role), 1200);
+
+  }, 320);
+}
+
+// ── Redirect after login ──────────────────────────────────
+function redirectToApp(role) {
+  window.location.href = role === 'owner' ? 'owner-dashboard.html' : 'worker-dashboard.html';
+}
+
+// ── Password visibility toggle ────────────────────────────
+function togglePw() {
+  const pw  = document.getElementById('password');
+  const eye = document.getElementById('pw-eye');
+  if (pw.type === 'password') { pw.type = 'text'; eye.textContent = '🙈'; }
+  else                        { pw.type = 'password'; eye.textContent = '👁'; }
+}
+
+// ── Language picker ───────────────────────────────────────
+function pickLang(lang, btn) {
+  Auth.setLang(lang);
+  document.querySelectorAll('.lang-pill').forEach(el => el.classList.remove('active'));
+  btn.classList.add('active');
+}
+
+function syncLangPills() {
+  const lang = Auth.getLang();
+  document.querySelectorAll('.lang-pill').forEach(btn => {
+    btn.classList.toggle('active', btn.onclick.toString().includes(`'${lang}'`));
+  });
+}
+
+// ── Toast helper ──────────────────────────────────────────
+function showToast(type, title, msg, duration = 3000) {
+  const icons  = { success: '✅', warning: '⚠️', error: '❌', info: 'ℹ️' };
+  const toast  = document.createElement('div');
+  toast.className = `toast ${type}`;
+  toast.innerHTML = `
+    <span class="toast-icon">${icons[type] || 'ℹ️'}</span>
+    <div class="toast-content">
+      <div class="toast-title">${title}</div>
+      ${msg ? `<div class="toast-msg">${msg}</div>` : ''}
+    </div>
+    <button class="toast-close" onclick="this.closest('.toast').remove()">✕</button>
+  `;
+  document.getElementById('toast-container').appendChild(toast);
+  setTimeout(() => { toast.style.animation = 'toastOut 0.3s forwards'; setTimeout(() => toast.remove(), 300); }, duration);
+}
+
+// ── Keyboard shortcut: Enter submits on role chooser ──────
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !currentRole) showLoginForm('owner');
+});
+</script>
+
+</body>
+</html>

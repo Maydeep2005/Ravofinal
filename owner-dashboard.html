@@ -1,0 +1,912 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ravo – Owner Dashboard</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    /* ── Dashboard Shell ── */
+    .app-shell { display: flex; min-height: 100vh; background: #F8F6FD; }
+
+    /* Sidebar */
+    .sidebar {
+      width: 250px; min-width: 250px;
+      background: linear-gradient(180deg, var(--purple, #5426A8) 0%, #351573 100%);
+      color: #fff; display: flex; flex-direction: column;
+      position: fixed; top: 0; left: 0; height: 100vh; z-index: 200;
+      transition: transform 0.25s ease;
+      box-shadow: 2px 0 12px rgba(84,38,168,0.15);
+    }
+    .sidebar-logo {
+      padding: 24px 20px 18px;
+      border-bottom: 1px solid rgba(255,255,255,0.15);
+    }
+    .sidebar-logo h1 {
+      font-size: 1.65rem; font-weight: 800; letter-spacing: 0.5px; color: #fff; margin: 0;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .sidebar-logo small {
+      font-size: 0.74rem; opacity: 0.75; display: block; margin-top: 4px; letter-spacing: 0.4px;
+    }
+    .sidebar-nav { flex: 1; padding: 14px 0; overflow-y: auto; }
+    .sidebar-nav a {
+      display: flex; align-items: center; gap: 12px; padding: 12px 20px;
+      color: rgba(255,255,255,0.85); text-decoration: none; font-size: 0.92rem; font-weight: 500;
+      border-left: 4px solid transparent; transition: background 0.15s, border-color 0.15s, color 0.15s;
+      cursor: pointer;
+    }
+    .sidebar-nav a:hover, .sidebar-nav a.active {
+      background: rgba(255,255,255,0.14); border-left-color: #C084FC; color: #fff; font-weight: 600;
+    }
+    .sidebar-nav a .nav-icon { font-size: 1.15rem; width: 24px; text-align: center; }
+    .sidebar-footer {
+      padding: 14px 20px; border-top: 1px solid rgba(255,255,255,0.15);
+      font-size: 0.76rem; opacity: 0.65;
+    }
+
+    /* Main Area */
+    .main-area {
+      margin-left: 250px; flex: 1; display: flex; flex-direction: column; min-height: 100vh;
+    }
+
+    /* Top Header */
+    .top-header {
+      background: #fff; border-bottom: 1px solid #E9E1F7; padding: 0 28px;
+      height: 64px; display: flex; align-items: center; justify-content: space-between;
+      position: sticky; top: 0; z-index: 100; box-shadow: 0 1px 6px rgba(84,38,168,0.06);
+    }
+    .header-left { display: flex; align-items: center; gap: 12px; }
+    .hamburger {
+      display: none; background: none; border: none; font-size: 1.4rem; cursor: pointer; color: var(--purple, #5426A8);
+      padding: 4px 8px; border-radius: 6px;
+    }
+    .header-right { display: flex; align-items: center; gap: 14px; }
+    .header-username { font-size: 0.9rem; font-weight: 600; color: var(--purple, #5426A8); }
+    .lang-select {
+      font-size: 0.84rem; padding: 5px 10px; border-radius: 8px;
+      border: 1px solid #D4CAF5; color: var(--purple, #5426A8); background: #FAF8FF;
+      cursor: pointer; outline: none; font-weight: 500;
+    }
+    .btn-logout {
+      font-size: 0.84rem; padding: 7px 16px; border-radius: 8px;
+      background: var(--purple, #5426A8); color: #fff; border: none;
+      cursor: pointer; font-weight: 600; transition: background 0.2s, transform 0.1s;
+    }
+    .btn-logout:hover { background: #6D34D4; }
+    .btn-logout:active { transform: scale(0.97); }
+
+    /* Content Area */
+    .content-area { flex: 1; padding: 26px 28px; overflow-y: auto; }
+    .section { display: none; }
+    .section.active { display: block; }
+    .section-title {
+      font-size: 1.3rem; font-weight: 700; color: var(--purple, #5426A8);
+      margin-bottom: 20px; display: flex; align-items: center; gap: 10px;
+    }
+
+    /* Stat Cards Row */
+    .stat-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 16px; margin-bottom: 24px;
+    }
+    .stat-card {
+      background: #fff; border-radius: 14px; padding: 18px 20px;
+      box-shadow: 0 2px 10px rgba(84,38,168,0.06); border-top: 4px solid var(--purple, #5426A8);
+      transition: transform 0.15s ease;
+    }
+    .stat-card:hover { transform: translateY(-2px); }
+    .stat-card .stat-label { font-size: 0.8rem; color: #6B7280; font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 6px; }
+    .stat-card .stat-value { font-size: 1.55rem; font-weight: 800; color: var(--purple, #5426A8); }
+    .stat-card .stat-sub { font-size: 0.76rem; color: #9CA3AF; margin-top: 4px; }
+    .stat-card.green { border-top-color: #10B981; }
+    .stat-card.green .stat-value { color: #059669; }
+    .stat-card.orange { border-top-color: #F59E0B; }
+    .stat-card.orange .stat-value { color: #D97706; }
+    .stat-card.red { border-top-color: #EF4444; }
+    .stat-card.red .stat-value { color: #DC2626; }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto; border-radius: 12px; box-shadow: 0 2px 10px rgba(84,38,168,0.06);
+      background: #fff; margin-bottom: 20px; border: 1px solid #EDE8F7;
+    }
+    .data-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    .data-table th {
+      background: #EDE9FB; color: var(--purple, #5426A8); font-weight: 700;
+      padding: 12px 14px; text-align: left; white-space: nowrap; font-size: 0.84rem;
+    }
+    .data-table td {
+      padding: 11px 14px; border-bottom: 1px solid #F3EEFB; color: #374151; vertical-align: middle;
+    }
+    .data-table tr:last-child td { border-bottom: none; }
+    .data-table tr:hover td { background: #FAF7FE; }
+    .data-table tr.low-stock td { background: #FFF3F3; }
+
+    /* Status Badges */
+    .badge {
+      display: inline-block; padding: 3px 11px; border-radius: 9999px;
+      font-size: 0.74rem; font-weight: 700; letter-spacing: 0.3px; white-space: nowrap;
+    }
+    .badge-green { background: #DCFCE7; color: #15803D; }
+    .badge-orange { background: #FEF3C7; color: #B45309; }
+    .badge-red { background: #FEE2E2; color: #B91C1C; }
+    .badge-purple { background: #EDE9FB; color: #5426A8; }
+    .badge-gray { background: #F3F4F6; color: #4B5563; }
+
+    /* Alerts */
+    .alert { border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; font-size: 0.88rem; line-height: 1.5; }
+    .alert-warn { background: #FFFBEB; border: 1px solid #FCD34D; color: #92400E; }
+    .alert-info { background: #EDE9FB; border: 1px solid #C084FC; color: #5426A8; }
+    .alert-danger { background: #FEF2F2; border: 1px solid #FCA5A5; color: #991B1B; }
+
+    /* Search & Actions Bar */
+    .search-row {
+      display: flex; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap;
+    }
+    .search-input {
+      flex: 1; min-width: 220px; padding: 9px 14px; border: 1px solid #D4CAF5;
+      border-radius: 8px; font-size: 0.9rem; outline: none; background: #fff;
+    }
+    .search-input:focus { border-color: var(--purple, #5426A8); box-shadow: 0 0 0 3px rgba(84,38,168,0.12); }
+
+    /* Buttons */
+    .btn {
+      padding: 9px 18px; border-radius: 8px; border: none; cursor: pointer;
+      font-size: 0.86rem; font-weight: 600; transition: background 0.15s, transform 0.1s;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn-primary { background: var(--purple, #5426A8); color: #fff; }
+    .btn-primary:hover { background: #6D34D4; }
+    .btn-secondary { background: #EDE9FB; color: var(--purple, #5426A8); }
+    .btn-secondary:hover { background: #DDD5F8; }
+    .btn-danger { background: #FEE2E2; color: #DC2626; }
+    .btn-danger:hover { background: #FECACA; }
+    .btn-success { background: #DCFCE7; color: #15803D; }
+    .btn-success:hover { background: #BBF7D0; }
+    .btn-sm { padding: 5px 11px; font-size: 0.78rem; border-radius: 6px; }
+
+    /* Stars */
+    .stars { color: #F59E0B; letter-spacing: 2px; }
+
+    /* Modals */
+    .modal-overlay {
+      position: fixed; inset: 0; background: rgba(30,15,60,0.5); z-index: 500;
+      display: none; align-items: center; justify-content: center; backdrop-filter: blur(2px);
+    }
+    .modal-overlay.open { display: flex; }
+    .modal-box {
+      background: #fff; border-radius: 16px; padding: 26px 28px 22px; max-width: 580px; width: 94%;
+      max-height: 90vh; overflow-y: auto; box-shadow: 0 10px 40px rgba(84,38,168,0.2);
+      animation: modalIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes modalIn { from { transform: scale(0.95); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+    .modal-title { font-size: 1.18rem; font-weight: 700; color: var(--purple, #5426A8); margin-bottom: 18px; }
+    .modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px; }
+
+    /* Form */
+    .form-group { margin-bottom: 14px; }
+    .form-label { display: block; font-size: 0.83rem; font-weight: 600; color: #4B5563; margin-bottom: 5px; }
+    .form-control {
+      width: 100%; padding: 9px 12px; border: 1.5px solid #D4CAF5; border-radius: 8px;
+      font-size: 0.9rem; outline: none; box-sizing: border-box; background: #fff;
+    }
+    .form-control:focus { border-color: var(--purple, #5426A8); box-shadow: 0 0 0 3px rgba(84,38,168,0.1); }
+    .form-row { display: flex; gap: 12px; }
+    .form-row .form-group { flex: 1; }
+
+    /* Items Builder for Sales */
+    .items-builder { border: 1px solid #E8E0FF; border-radius: 10px; padding: 12px; margin-bottom: 10px; background: #FAF9FE; }
+    .item-row { display: flex; gap: 8px; align-items: flex-end; margin-bottom: 8px; flex-wrap: wrap; }
+    .item-row .form-group { flex: 1; min-width: 110px; margin-bottom: 0; }
+
+    /* Large Floating Mic Button */
+    .mic-fab {
+      position: fixed; bottom: 28px; right: 28px; z-index: 300;
+      width: 66px; height: 66px; border-radius: 50%;
+      background: linear-gradient(135deg, var(--purple, #5426A8), #7B52D3);
+      border: none; cursor: pointer; display: flex; align-items: center; justify-content: center;
+      font-size: 1.7rem; color: #fff; box-shadow: 0 6px 24px rgba(84,38,168,0.4);
+      transition: transform 0.2s, box-shadow 0.2s;
+    }
+    .mic-fab:hover { transform: scale(1.08); box-shadow: 0 8px 30px rgba(84,38,168,0.55); }
+    .mic-fab.listening {
+      background: #EF4444;
+      animation: micPulse 1.2s ease-in-out infinite;
+    }
+    @keyframes micPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0.5); transform: scale(1); }
+      50% { box-shadow: 0 0 0 16px rgba(239,68,68,0); transform: scale(1.06); }
+    }
+
+    /* Reports */
+    .report-card {
+      background: #fff; border-radius: 14px; padding: 22px;
+      box-shadow: 0 2px 10px rgba(84,38,168,0.06); margin-bottom: 18px; border: 1px solid #EDE8F7;
+    }
+    .report-card h3 { font-size: 1.05rem; font-weight: 700; color: var(--purple, #5426A8); margin: 0 0 14px; }
+    .report-disclaimer {
+      font-size: 0.8rem; color: #6B7280; margin-top: 10px; padding: 8px 12px;
+      background: #FFFBEB; border-left: 3px solid #F59E0B; border-radius: 4px;
+    }
+    .report-item {
+      display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #F3EEFB;
+      font-size: 0.92rem;
+    }
+    .report-item:last-child { border-bottom: none; }
+
+    /* Payments cards */
+    .payment-customer-card {
+      background: #fff; border-radius: 12px; padding: 18px 20px; margin-bottom: 14px;
+      box-shadow: 0 2px 8px rgba(84,38,168,0.06); display: flex; align-items: center;
+      justify-content: space-between; gap: 14px; flex-wrap: wrap; border: 1px solid #EDE8F7;
+    }
+    .payment-customer-info .name { font-weight: 700; font-size: 1rem; color: #1F2937; }
+    .payment-customer-info .phone { font-size: 0.8rem; color: #6B7280; }
+    .payment-amount { font-size: 1.28rem; font-weight: 800; color: #DC2626; }
+
+    /* Toast */
+    #toast-container { position: fixed; bottom: 105px; right: 28px; z-index: 9999; display: flex; flex-direction: column; gap: 8px; }
+    .toast {
+      background: #1F2937; color: #fff; padding: 11px 18px; border-radius: 8px;
+      font-size: 0.88rem; opacity: 0; transform: translateY(10px);
+      transition: opacity 0.25s, transform 0.25s; min-width: 240px; box-shadow: 0 4px 14px rgba(0,0,0,0.2);
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast.success { background: #059669; }
+    .toast.error { background: #DC2626; }
+    .toast.warn { background: #D97706; }
+
+    /* Responsive */
+    @media (max-width: 768px) {
+      .sidebar { transform: translateX(-250px); }
+      .sidebar.open { transform: translateX(0); }
+      .main-area { margin-left: 0; }
+      .hamburger { display: block; }
+      .stat-grid { grid-template-columns: repeat(2, 1fr); }
+      .form-row { flex-direction: column; }
+      .item-row { flex-direction: column; }
+    }
+    @media (max-width: 480px) {
+      .stat-grid { grid-template-columns: 1fr; }
+      .content-area { padding: 16px; }
+    }
+
+    .sidebar-overlay {
+      display: none; position: fixed; inset: 0; z-index: 199;
+      background: rgba(0,0,0,0.35); backdrop-filter: blur(2px);
+    }
+    .sidebar-overlay.open { display: block; }
+  </style>
+</head>
+<body>
+
+<!-- Sidebar Overlay (mobile) -->
+<div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+<!-- App Shell -->
+<div class="app-shell">
+
+  <!-- Sidebar Nav -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-logo">
+      <h1>🛒 Ravo</h1>
+      <small>VOICE-FIRST BUSINESS · BY MAYDEEP</small>
+    </div>
+    <nav class="sidebar-nav">
+      <a class="active" data-section="overview">
+        <span class="nav-icon">📊</span> Overview
+      </a>
+      <a data-section="customers">
+        <span class="nav-icon">👥</span> Customer History
+      </a>
+      <a data-section="inventory">
+        <span class="nav-icon">📦</span> Inventory
+      </a>
+      <a data-section="payments">
+        <span class="nav-icon">💰</span> Payments
+      </a>
+      <a data-section="feedback">
+        <span class="nav-icon">⭐</span> Customer Feedback
+      </a>
+      <a data-section="reports">
+        <span class="nav-icon">📋</span> <span data-i18n="reports">Daily Reports</span>
+      </a>
+      <a data-section="team">
+        <span class="nav-icon">🤝</span> <span data-i18n="team">Staff &amp; Invites</span>
+      </a>
+    </nav>
+    <div class="sidebar-footer">Ravo v1.0 · Developed by Team Maydeep</div>
+  </aside>
+
+  <!-- Main Content Area -->
+  <div class="main-area">
+
+    <!-- Top Header -->
+    <header class="top-header">
+      <div class="header-left">
+        <button class="hamburger" id="hamburgerBtn" aria-label="Toggle navigation">☰</button>
+        <span style="font-weight:800;color:var(--purple, #5426A8);font-size:1.15rem;letter-spacing:0.5px;">Ravo</span>
+        <span style="font-size:0.75rem;background:#EDE9FB;color:#5426A8;padding:2px 8px;border-radius:12px;font-weight:700;">by Maydeep</span>
+      </div>
+
+      <!-- Global Search Bar -->
+      <div class="header-search-wrap" style="position:relative;flex:1;max-width:380px;margin:0 18px;">
+        <input type="text" class="search-input" id="globalSearchInput" placeholder="🔍 Search customers, products, sales…" style="width:100%;padding:7px 14px;font-size:0.86rem;border-radius:20px;border:1.5px solid #D4CAF5;" autocomplete="off" />
+        <div id="globalSearchResults" style="display:none;position:absolute;top:38px;left:0;right:0;background:#fff;border-radius:12px;box-shadow:0 8px 30px rgba(84,38,168,0.22);z-index:900;max-height:360px;overflow-y:auto;border:1px solid #EDE8F7;padding:6px 0;"></div>
+      </div>
+
+      <div class="header-right">
+        <a href="worker-dashboard.html" class="btn btn-secondary btn-sm" style="font-weight:700;" title="Switch to Worker View">👷 Worker View</a>
+        <span class="header-username" id="headerUsername">👑 Maydeep (Owner)</span>
+        <select class="lang-select" id="langSelect" title="Select display language">
+          <option value="en">English</option>
+          <option value="hi">हिंदी</option>
+          <option value="gu">ગુજરાતી</option>
+        </select>
+        <button class="btn-logout" id="logoutBtn">Logout</button>
+      </div>
+    </header>
+
+    <!-- Content Sections Container -->
+    <div class="content-area">
+
+      <!-- ═══════════════════════════════════════════
+           SECTION 1: OVERVIEW
+      ═══════════════════════════════════════════ -->
+      <section class="section active" id="section-overview">
+        <!-- Voice Hero Card -->
+        <div style="background:linear-gradient(135deg, #3A1878 0%, #5426A8 60%, #7B52D3 100%);color:#fff;border-radius:16px;padding:20px 24px;margin-bottom:20px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;box-shadow:0 6px 20px rgba(84,38,168,0.22);">
+          <div>
+            <div style="display:inline-block;background:rgba(255,255,255,0.2);padding:2px 10px;border-radius:20px;font-size:0.75rem;font-weight:700;letter-spacing:0.5px;margin-bottom:4px;">VOICE-FIRST SMART BUSINESS · BY MAYDEEP</div>
+            <h2 style="font-size:1.35rem;font-weight:800;margin:0 0 4px;color:#fff;">Speak to Record Sales, Stock &amp; Khata</h2>
+            <p style="font-size:0.86rem;opacity:0.9;margin:0;max-width:540px;">
+              Say <em>"Ramesh ne 2000 ka mithai liya, 1200 de diye"</em> — Ravo automatically extracts bill totals, updates customer khata, and deducts stock instantly!
+            </p>
+          </div>
+          <div style="display:flex;gap:10px;align-items:center;">
+            <button class="btn" onclick="document.getElementById('micFab').click()" style="background:#fff;color:#5426A8;font-weight:700;font-size:0.92rem;padding:11px 20px;border-radius:30px;box-shadow:0 4px 15px rgba(0,0,0,0.15);border:none;cursor:pointer;">
+              🎤 Voice Assistant
+            </button>
+          </div>
+        </div>
+
+        <div class="section-title">📊 Today's Business Overview</div>
+
+        <!-- Alert area for low stock items -->
+        <div id="lowStockAlert"></div>
+
+        <!-- Stat Cards -->
+        <div class="stat-grid" id="overviewStats"></div>
+
+        <!-- Recent Transactions -->
+        <div class="section-title" style="font-size:1.05rem;margin-top:10px;">Recent Transactions (Last 5)</div>
+        <div class="table-wrap">
+          <table class="data-table" id="recentTable">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Date</th>
+                <th>Customer</th>
+                <th>Items</th>
+                <th>Total ₹</th>
+                <th>Paid ₹</th>
+                <th>Outstanding ₹</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="recentTableBody"></tbody>
+          </table>
+        </div>
+
+        <!-- Audit Trail / Store Activity -->
+        <div class="section-title" style="font-size:1.05rem;margin-top:22px;">🛡️ Store Activity &amp; Correction Audit Trail</div>
+        <div class="table-wrap">
+          <table class="data-table" id="auditTable">
+            <thead>
+              <tr>
+                <th>Date &amp; Time</th>
+                <th>User</th>
+                <th>Action Type</th>
+                <th>Event Details</th>
+              </tr>
+            </thead>
+            <tbody id="auditTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ═══════════════════════════════════════════
+           SECTION 2: CUSTOMER HISTORY
+      ═══════════════════════════════════════════ -->
+      <section class="section" id="section-customers">
+        <div class="section-title">👥 Customer History</div>
+
+        <div class="search-row">
+          <input type="text" class="search-input" id="custSearch" placeholder="🔍 Search by customer name or product…" />
+          <button class="btn btn-primary" id="addSaleBtn">+ New Sale</button>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table" id="custTable">
+            <thead>
+              <tr>
+                <th>Serial No</th>
+                <th>Date/Time</th>
+                <th>Customer Name</th>
+                <th>Product</th>
+                <th>Qty</th>
+                <th>Unit</th>
+                <th>Total ₹</th>
+                <th>Paid ₹</th>
+                <th>Outstanding ₹</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="custTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ═══════════════════════════════════════════
+           SECTION 3: INVENTORY
+      ═══════════════════════════════════════════ -->
+      <section class="section" id="section-inventory">
+        <div class="section-title">📦 Inventory Management</div>
+
+        <div class="search-row">
+          <input type="text" class="search-input" id="invSearch" placeholder="🔍 Search products or category…" />
+          <button class="btn btn-primary" id="addProductBtn">+ Add Product</button>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table" id="invTable">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Product</th>
+                <th>Category</th>
+                <th>Available Qty</th>
+                <th>Unit</th>
+                <th>Purchase Cost ₹</th>
+                <th>Selling Price ₹</th>
+                <th>Vendor &amp; Contact</th>
+                <th>Low Stock &amp; Restock Needs</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="invTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ═══════════════════════════════════════════
+           SECTION 4: PAYMENTS
+      ═══════════════════════════════════════════ -->
+      <section class="section" id="section-payments">
+        <div class="section-title">💰 Outstanding Balances &amp; Payments</div>
+        <div id="paymentsContent"></div>
+      </section>
+
+      <!-- ═══════════════════════════════════════════
+           SECTION 5: CUSTOMER FEEDBACK
+      ═══════════════════════════════════════════ -->
+      <section class="section" id="section-feedback">
+        <div class="section-title">⭐ Customer Feedback</div>
+
+        <div class="search-row">
+          <input type="text" class="search-input" id="fbSearch" placeholder="🔍 Search feedback by customer or comments…" />
+          <button class="btn btn-primary" id="addFeedbackBtn">+ Add Feedback</button>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table" id="fbTable">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Date</th>
+                <th>Customer</th>
+                <th>Product</th>
+                <th>Rating</th>
+                <th>Comment</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="fbTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ═══════════════════════════════════════════
+           SECTION 6: DAILY REPORTS
+      ═══════════════════════════════════════════ -->
+      <section class="section" id="section-reports">
+        <div class="section-title">📋 Daily Business Reports</div>
+        <div style="display:flex;gap:10px;margin-bottom:20px;flex-wrap:wrap;">
+          <button class="btn btn-primary" id="generateReportBtn">📄 Generate Today's Report</button>
+          <button class="btn btn-secondary" id="printReportBtn" onclick="window.print()">🖨️ Print / Save PDF</button>
+          <button class="btn btn-success" id="shareWhatsAppBtn" onclick="OwnerDash.shareReportWhatsApp()">💬 Share on WhatsApp</button>
+        </div>
+        <div id="reportContent"></div>
+      </section>
+
+      <!-- ═══════════════════════════════════════════
+           SECTION 7: STAFF & WORKER INVITES
+      ═══════════════════════════════════════════ -->
+      <section class="section" id="section-team">
+        <div class="section-title">🤝 Staff &amp; Worker Management</div>
+
+        <div style="background:#fff;border-radius:14px;padding:24px;box-shadow:0 2px 10px rgba(84,38,168,0.06);border-top:4px solid var(--purple);margin-bottom:24px;border:1px solid #EDE8F7;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:16px;">
+            <div>
+              <h3 style="color:#5426A8;font-size:1.15rem;font-weight:700;margin-bottom:6px;">Worker Invitation Code</h3>
+              <p style="color:#6B7280;font-size:0.88rem;margin:0;">
+                Share this unique invite code with your shop workers. They can register or sign in at the Worker Login portal.
+              </p>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <span id="inviteCodeDisplay" style="font-size:1.4rem;font-weight:800;letter-spacing:2px;background:#EDE9FB;color:#5426A8;padding:8px 18px;border-radius:10px;border:1.5px dashed #7B52D3;">
+                RAVO2024
+              </span>
+              <button class="btn btn-primary btn-sm" onclick="OwnerDash.copyInviteCode()">📋 Copy Code</button>
+              <button class="btn btn-success btn-sm" onclick="OwnerDash.shareInviteWhatsApp()">💬 WhatsApp Invite</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-title" style="font-size:1.05rem;">👷 Registered Workers &amp; Access Controls</div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Worker Name</th>
+                <th>Username</th>
+                <th>Role Access</th>
+                <th>Customer / Pricing Access</th>
+                <th>Stock Access</th>
+                <th>Registered Date</th>
+              </tr>
+            </thead>
+            <tbody id="workersTableBody"></tbody>
+          </table>
+        </div>
+
+        <div class="section-title" style="font-size:1.05rem;margin-top:22px;">📋 Today's Worker Stock In Entries</div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Worker</th>
+                <th>Product</th>
+                <th>Quantity Added</th>
+                <th>Supplier / Vendor</th>
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody id="workerStockTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+    </div><!-- /content-area -->
+  </div><!-- /main-area -->
+</div><!-- /app-shell -->
+
+<!-- Large Floating Microphone Button -->
+<button class="mic-btn mic-fab" id="micFab" title="Voice AI Input">🎤</button>
+
+<!-- Toast notification container -->
+<div id="toast-container"></div>
+
+<!-- ═══════════════════════════════════════════
+     MODALS
+═══════════════════════════════════════════ -->
+
+<!-- Sale Modal (New / Edit) -->
+<div class="modal-overlay" id="saleModal">
+  <div class="modal-box" style="max-width:660px;">
+    <div class="modal-title" id="saleModalTitle">New Sale</div>
+    <input type="hidden" id="saleEditId" />
+
+    <div class="form-row">
+      <div class="form-group">
+        <label class="form-label">Customer *</label>
+        <select class="form-control" id="saleCustId">
+          <option value="">Select customer…</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Date *</label>
+        <input type="date" class="form-control" id="saleDate" />
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label class="form-label">Sale Items</label>
+      <div class="items-builder" id="saleItemsBuilder"></div>
+      <button type="button" class="btn btn-secondary btn-sm" id="addItemRowBtn">+ Add Item</button>
+    </div>
+
+    <div class="form-row">
+      <div class="form-group">
+        <label class="form-label">Total ₹ (auto-calculated)</label>
+        <input type="number" class="form-control" id="saleTotal" readonly style="background:#F9FAFB;" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Discount ₹</label>
+        <input type="number" class="form-control" id="saleDiscount" value="0" min="0" />
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label class="form-label">Amount Paid ₹</label>
+        <input type="number" class="form-control" id="salePaid" value="0" min="0" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Payment Mode</label>
+        <select class="form-control" id="saleMode">
+          <option value="cash">Cash</option>
+          <option value="upi">UPI</option>
+          <option value="credit">Credit (Pay Later)</option>
+          <option value="cheque">Cheque</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label class="form-label">Note / Remark</label>
+      <input type="text" class="form-control" id="saleNote" placeholder="Optional notes…" />
+    </div>
+
+    <div id="saleStockWarning"></div>
+
+    <div class="modal-actions">
+      <button class="btn btn-secondary" id="saleCancelBtn">Cancel</button>
+      <button class="btn btn-primary" id="saleSaveBtn">Save Sale</button>
+    </div>
+  </div>
+</div>
+
+<!-- Product Modal (Add / Edit) -->
+<div class="modal-overlay" id="productModal">
+  <div class="modal-box">
+    <div class="modal-title" id="productModalTitle">Add Product</div>
+    <input type="hidden" id="productEditId" />
+    <div class="form-row">
+      <div class="form-group">
+        <label class="form-label">Product Name *</label>
+        <input type="text" class="form-control" id="prodName" placeholder="e.g. Basmati Rice" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Category *</label>
+        <select class="form-control" id="prodCategory">
+          <option value="grain">Grain / Flour</option>
+          <option value="dal">Dal / Pulses</option>
+          <option value="oil">Edible Oil</option>
+          <option value="spices">Spices / Masala</option>
+          <option value="dairy">Dairy</option>
+          <option value="grocery">Grocery</option>
+          <option value="mithai">Mithai / Sweets</option>
+          <option value="other">Other</option>
+        </select>
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label class="form-label">Quantity *</label>
+        <input type="number" class="form-control" id="prodQty" value="0" min="0" step="0.1" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Unit *</label>
+        <select class="form-control" id="prodUnit">
+          <option value="kg">kg</option>
+          <option value="gram">gram</option>
+          <option value="litre">litre</option>
+          <option value="ml">ml</option>
+          <option value="pcs">pcs</option>
+          <option value="box">box</option>
+          <option value="packet">packet</option>
+        </select>
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label class="form-label">Purchase Cost ₹ *</label>
+        <input type="number" class="form-control" id="prodBuyPrice" value="0" min="0" step="0.01" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Selling Price ₹ *</label>
+        <input type="number" class="form-control" id="prodSellPrice" value="0" min="0" step="0.01" />
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label class="form-label">Min Stock Alert Threshold</label>
+        <input type="number" class="form-control" id="prodMinStock" value="10" min="0" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Vendor / Supplier</label>
+        <select class="form-control" id="prodVendor"></select>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" id="productCancelBtn">Cancel</button>
+      <button class="btn btn-primary" id="productSaveBtn">Save Product</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add Stock Modal -->
+<div class="modal-overlay" id="addStockModal">
+  <div class="modal-box" style="max-width:390px;">
+    <div class="modal-title">Add Stock</div>
+    <input type="hidden" id="addStockItemId" />
+    <div class="form-group">
+      <label class="form-label" id="addStockItemName">Product Name</label>
+      <input type="number" class="form-control" id="addStockQty" value="" min="0.1" step="0.1" placeholder="Quantity to add" />
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" id="addStockCancelBtn">Cancel</button>
+      <button class="btn btn-primary" id="addStockSaveBtn">Add Stock</button>
+    </div>
+  </div>
+</div>
+
+<!-- Record Payment Modal -->
+<div class="modal-overlay" id="paymentModal">
+  <div class="modal-box" style="max-width:440px;">
+    <div class="modal-title">Record Payment</div>
+    <input type="hidden" id="paymentSaleId" />
+    <div class="form-group">
+      <label class="form-label">Customer</label>
+      <div id="paymentCustomerName" style="font-weight:700;color:var(--purple, #5426A8);font-size:1.05rem;"></div>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Outstanding Amount ₹</label>
+      <div id="paymentOutstanding" style="font-size:1.3rem;font-weight:800;color:#DC2626;"></div>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Amount to Pay ₹ *</label>
+      <input type="number" class="form-control" id="paymentAmount" min="0.01" step="0.01" placeholder="Enter payment amount…" />
+    </div>
+    <div class="form-group">
+      <label class="form-label">Payment Mode</label>
+      <select class="form-control" id="paymentMode">
+        <option value="cash">Cash</option>
+        <option value="upi">UPI / GPay / PhonePe</option>
+        <option value="cheque">Cheque</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Note / Reference</label>
+      <input type="text" class="form-control" id="paymentNote" placeholder="Optional reference…" />
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" id="paymentCancelBtn">Cancel</button>
+      <button class="btn btn-primary" id="paymentSaveBtn">Record Payment</button>
+    </div>
+  </div>
+</div>
+
+<!-- Customer Feedback Modal -->
+<div class="modal-overlay" id="feedbackModal">
+  <div class="modal-box" style="max-width:450px;">
+    <div class="modal-title" id="feedbackModalTitle">Add Customer Feedback</div>
+    <input type="hidden" id="feedbackEditId" />
+    <div class="form-row">
+      <div class="form-group">
+        <label class="form-label">Customer *</label>
+        <select class="form-control" id="fbCustId"></select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Date *</label>
+        <input type="date" class="form-control" id="fbDate" />
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Product / Service</label>
+      <input type="text" class="form-control" id="fbProduct" placeholder="e.g. Basmati Rice or Delivery service" />
+    </div>
+    <div class="form-group">
+      <label class="form-label">Rating (1 to 5 Stars)</label>
+      <div id="starPicker" style="font-size:1.7rem;cursor:pointer;letter-spacing:6px;user-select:none;"></div>
+      <input type="hidden" id="fbRating" value="5" />
+    </div>
+    <div class="form-group">
+      <label class="form-label">Comment</label>
+      <textarea class="form-control" id="fbComment" rows="3" placeholder="Enter customer feedback comment…"></textarea>
+    </div>
+    <div class="form-group">
+      <label class="form-label" style="display:flex;align-items:center;cursor:pointer;">
+        <input type="checkbox" id="fbResolved" style="margin-right:8px;width:16px;height:16px;" />
+        Mark as Resolved
+      </label>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" id="feedbackCancelBtn">Cancel</button>
+      <button class="btn btn-primary" id="feedbackSaveBtn">Save Feedback</button>
+    </div>
+  </div>
+</div>
+
+<!-- Voice Input Dialog Modal -->
+<div class="modal-overlay" id="voiceModal">
+  <div class="modal-box" style="max-width:440px;text-align:center;">
+    <div class="modal-title">🎙️ Ravo Voice AI</div>
+    <p style="font-size:0.86rem;color:#6B7280;margin-bottom:14px;">Speak in English, Hindi, or Hinglish (e.g. <em>"Ramesh ne 5 kg rice liya 300 rupees paid"</em>)</p>
+    <div style="margin-bottom:16px;">
+      <select class="form-control" id="voiceMode" style="text-align:center;font-weight:600;">
+        <option value="sale">Record Sale</option>
+        <option value="payment">Record Payment</option>
+        <option value="stock">Incoming Stock</option>
+        <option value="feedback">Customer Feedback</option>
+      </select>
+    </div>
+    <button class="mic-btn" id="voiceStartBtn" style="position:static;margin:0 auto 16px;display:flex;" title="Click to speak">🎤</button>
+    <div id="voiceTranscript" style="min-height:50px;padding:12px;background:#F8F6FD;border:1px solid #EDE8F7;border-radius:10px;font-size:0.92rem;color:#1F2937;text-align:left;">
+      <em>Click the mic and start speaking…</em>
+    </div>
+    <div id="voiceStatus" style="font-size:0.82rem;color:#888;margin-top:8px;">Ready.</div>
+
+    <!-- Quick voice speech presets -->
+    <div style="margin-top:14px;text-align:left;">
+      <div style="font-size:0.78rem;font-weight:700;color:#5426A8;margin-bottom:6px;">✨ Or click a quick voice preset:</div>
+      <div id="voiceModalPresets" style="display:flex;flex-direction:column;gap:6px;max-height:160px;overflow-y:auto;">
+        <!-- Injected by owner.js based on mode -->
+      </div>
+    </div>
+
+    <div class="modal-actions" style="justify-content:center;margin-top:16px;">
+      <button class="btn btn-secondary" id="voiceCancelBtn">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Edit Payment Modal -->
+<div class="modal-overlay" id="editPaymentModal">
+  <div class="modal-box" style="max-width:440px;">
+    <div class="modal-title">Edit Payment Record</div>
+    <input type="hidden" id="editPaymentId" />
+    <div class="form-group">
+      <label class="form-label">Customer</label>
+      <div id="editPaymentCustomerName" style="font-weight:700;color:var(--purple, #5426A8);font-size:1.05rem;"></div>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Payment Date *</label>
+      <input type="date" class="form-control" id="editPaymentDate" />
+    </div>
+    <div class="form-group">
+      <label class="form-label">Amount Paid ₹ *</label>
+      <input type="number" class="form-control" id="editPaymentAmount" min="0.01" step="0.01" />
+    </div>
+    <div class="form-group">
+      <label class="form-label">Payment Mode</label>
+      <select class="form-control" id="editPaymentMode">
+        <option value="cash">Cash</option>
+        <option value="upi">UPI / GPay / PhonePe</option>
+        <option value="cheque">Cheque</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Note / Reference</label>
+      <input type="text" class="form-control" id="editPaymentNote" />
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" id="editPaymentCancelBtn">Cancel</button>
+      <button class="btn btn-primary" id="editPaymentSaveBtn">Update Payment</button>
+    </div>
+  </div>
+</div>
+
+<!-- Scripts in required order -->
+<script src="data.js"></script>
+<script src="auth.js"></script>
+<script src="voice.js"></script>
+<script src="owner.js"></script>
+</body>
+</html>
