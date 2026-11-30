@@ -888,6 +888,7 @@ const VoiceAI = (() => {
     const neKaMatch = text.match(/(?:ne|e)?\s*([\d,]+)\s*(?:ka|nu|rupaye|rupees|rs\.?|inr)\b/i);
     if (neKaMatch) {
       result.total = parseFloat(neKaMatch[1].replace(/,/g, ''));
+      result._totalSpoken = true;
     }
 
     // 4. Paid Amount
@@ -928,7 +929,7 @@ const VoiceAI = (() => {
         result.unit = invItem.unit;
       }
       if (result.total === 0 && invItem) {
-        result.total = (invItem.sellPrice || 0) * (result.qty || 1);
+        { const c = calcLineTotal(invItem, result.qty || 1, result.unit); result.total = c.ok ? c.total : 0; }
       }
     }
 
@@ -962,7 +963,7 @@ const VoiceAI = (() => {
           result.unit = invItem.unit;
         }
         if (result.total === 0 && invItem) {
-          result.total = (invItem.sellPrice || 0) * (result.qty || 1);
+          { const c = calcLineTotal(invItem, result.qty || 1, result.unit); result.total = c.ok ? c.total : 0; }
         }
       } else {
         const closest = (fzProd.candidates || []).filter(p => p.toLowerCase() !== result.product.toLowerCase());
@@ -1108,49 +1109,20 @@ const VoiceAI = (() => {
 
   // ── Payment Extraction ────────────────────────────────────
   function _extractPayment(text) {
-    const result = {
-      customer: '',
-      paid: 0,
-      mode: 'cash',
-      _questions: []
-    };
-
-    // Customer
-    const neMatch = text.match(/^([A-Za-z\s]+?)\s+(?:ne|e|paid)\b/i);
-    if (neMatch) result.customer = neMatch[1].trim();
+    const f = parseFreePanelSpeech(text, 'payment');
+    const result = { customer: '', paid: 0, mode: (f.mode && f.mode !== 'credit') ? f.mode : '', _questions: [] };
+    if (f.customer) result.customer = f.customer;
     else {
-      const firstCap = text.match(/^([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/);
-      if (firstCap) result.customer = firstCap[1].trim();
+      const m = text.match(/^([A-Za-z\s]+?)\s+(?:ne|e|ko|paid)\b/i);
+      const guess = m ? m[1].trim() : '';
+      if (guess && typeof AppData !== 'undefined') {
+        const fz = _fuzzyMatch(guess, AppData.customers || [], c => c.name);
+        if (fz.match) result.customer = fz.match.name;
+        else { result.customer = guess; result._questions.push(`Customer '${guess}' not found.` + (fz.candidates.length ? ` Closest: ${fz.candidates.join(', ')}.` : '')); }
+      } else result._questions.push('Customer name not recognised. Please type or say the name.');
     }
-
-    // Amount
-    const nums = _findNumbers(text);
-    if (nums.length > 0) {
-      result.paid = nums[nums.length - 1].value;
-    }
-
-    // Mode
-    if (/upi|gpay|phonepe|paytm|online/i.test(text)) result.mode = 'upi';
-    else if (/cheque|check/i.test(text)) result.mode = 'cheque';
-    else result.mode = 'cash';
-
-    if (!result.customer) result._questions.push('Please verify customer name.');
-    if (result.paid === 0) result._questions.push('Payment amount was not detected. Enter amount.');
-
-    // Fuzzy resolve customer against AppData.customers
-    if (result.customer && typeof AppData !== 'undefined' && AppData.customers) {
-      const fzCust = _fuzzyMatch(result.customer, AppData.customers, c => c.name);
-      if (fzCust.match) {
-        result.customer = fzCust.match.name;
-      } else {
-        const closest = (fzCust.candidates || []).filter(c => c.toLowerCase() !== result.customer.toLowerCase());
-        const note = closest.length > 0
-          ? `Customer '${result.customer}' not found. Closest: ${closest.join(', ')}.`
-          : `Customer '${result.customer}' not found.`;
-        result._questions.push(note);
-      }
-    }
-
+    if (f.paid > 0) result.paid = f.paid; else result._questions.push('Payment amount was not detected. Enter amount.');
+    if (!result.mode) result._questions.push('Payment method not mentioned — please select Cash / UPI / Bank / Cheque.');
     return result;
   }
 
@@ -1197,6 +1169,316 @@ const VoiceAI = (() => {
     return result;
   }
 
+  // ============================================================
+  // NEW HELPERS FOR voice.js — paste inside the VoiceAI IIFE,
+  // just ABOVE `function _applySpokenChanges(` .
+  // They use existing private helpers: _normalizeTranscript, _findNumbers,
+  // _findUnit, _matchProduct, _fuzzyMatch, _detectPaymentMode, UNIT_NORMALIZE.
+  // ============================================================
+
+  // Short words that are ALSO everyday Hindi/Gujarati words ("de do", "aapya che").
+  // They only count as numbers when there are no digits in the sentence.
+  const AMBIGUOUS_NUMBER_WORDS = new Set([
+    'do', 'be', 'che', 'chhe', 'so', 'sho', 'sat', 'bar', 'ter', 'nav', 'ath', 'sath', 'saath', 'char'
+  ]);
+
+  /** _findNumbers + drop ambiguous words when real digits exist (or when standalone). */
+  const UNIT_AFTER_RE = /^\s*(?:kilograms?|kilos?|kg|grams?|gms?|gm|litres?|liters?|ltr|ml|pieces?|pcs|pc|boxes|box|dabba|packets?|pkts?|pkt|bags?|bori|dozen)\b/i;
+
+  function _findSafeNumbers(text) {
+    const all = _findNumbers(text);
+    const hasDigits = /\d/.test(text);
+    return all.filter(n => {
+      const raw = String(n.raw || '').toLowerCase().trim();
+      if (/\d/.test(raw)) return true;                        // "500", "5 sau"
+      const unitFollows = UNIT_AFTER_RE.test(text.slice(n.index + raw.length));
+      if (AMBIGUOUS_NUMBER_WORDS.has(raw)) return unitFollows; // "do kilo" = 2, "de do" = not a number
+      if (raw.includes(' ')) return !hasDigits || unitFollows; // "paanch sau"
+      return !hasDigits || unitFollows;
+    });
+  }
+
+  // ── Unit families for safe price calculation ─────────────
+  const UNIT_FAMILY = {
+    kg: 'weight', g: 'weight',
+    litre: 'volume', l: 'volume', ml: 'volume',
+    pcs: 'count', box: 'box', packet: 'packet', bag: 'bag', dozen: 'dozen'
+  };
+
+  function _normUnit(u) {
+    const k = String(u || '').toLowerCase().trim();
+    if (k === 'gram' || k === 'grams') return 'g';
+    if (k === 'l') return 'litre';
+    return UNIT_NORMALIZE[k] || k;
+  }
+
+  /**
+   * Price-list total for one line, in rupees, exact to the paisa.
+   * total = sellPrice (per inventory unit) × qty converted into the inventory unit.
+   * Returns { ok, total, baseQty, reason }.
+   */
+  function calcLineTotal(invItem, qty, unit) {
+    if (!invItem) return { ok: false, total: 0, reason: 'Product not selected.' };
+    const q = Number(qty);
+    if (!isFinite(q) || q <= 0) return { ok: false, total: 0, reason: 'Quantity must be more than 0.' };
+    const price = Number(invItem.sellPrice);
+    if (!isFinite(price) || price <= 0) return { ok: false, total: 0, reason: `No selling price set for ${invItem.name}.` };
+
+    const fromU = _normUnit(unit || invItem.unit);
+    const toU = _normUnit(invItem.unit);
+    if (UNIT_FAMILY[fromU] && UNIT_FAMILY[toU] && UNIT_FAMILY[fromU] !== UNIT_FAMILY[toU]) {
+      return { ok: false, total: 0, reason: `${invItem.name} is sold per ${invItem.unit}, cannot price it in ${fromU}.` };
+    }
+    let baseQty = q;
+    if (fromU === 'g' && toU === 'kg') baseQty = q / 1000;
+    else if (fromU === 'kg' && toU === 'g') baseQty = q * 1000;
+    else if (fromU === 'ml' && toU === 'litre') baseQty = q / 1000;
+    else if (fromU === 'litre' && toU === 'ml') baseQty = q * 1000;
+
+    // Work in paise (integers) so 0.1 + 0.2 style float errors never reach the bill.
+    const pricePaise = Math.round(price * 100);
+    const totalPaise = Math.round(pricePaise * baseQty);
+    return { ok: true, total: totalPaise / 100, baseQty, reason: '' };
+  }
+
+  /** Find a known customer named anywhere in the text (full name, or a unique first name). */
+  function _findKnownCustomer(text) {
+    if (typeof AppData === 'undefined' || !Array.isArray(AppData.customers)) return null;
+    const lower = ' ' + String(text || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ') + ' ';
+    const full = AppData.customers.find(c => c.name && lower.includes(' ' + c.name.toLowerCase() + ' '));
+    if (full) return full;
+    const words = lower.trim().split(/\s+/).filter(w => w.length >= 3);
+    const hits = AppData.customers.filter(c => {
+      const first = (c.name || '').toLowerCase().split(/\s+/)[0];
+      return first && first.length >= 3 && words.includes(first);
+    });
+    return hits.length === 1 ? hits[0] : null;   // two "Ramesh"es → ask, don't guess
+  }
+
+  const PAID_WORDS = /\b(?:received|receive|recieved|paid|pay|diya|diye|dia|de\s+diya|de\s+diye|de\s+di|mila|mile|mili|jama|aapya|aapi|aapiya|aapi\s+didha|chukvya|chukaya|advance)\b/i;
+  const TOTAL_WORDS = /\b(?:total|kul|bill|ka|ki|ke|nu|amount\s+is|price|keemat|kimat)\b/i;
+  const FULL_PAID = /\b(?:full\s+(?:payment|paid)|fully\s+paid|pura\s+(?:payment|paisa|paid|diya|diye)|poora\s+(?:payment|paisa|diya)|pura\s+aapi|payment\s+done)\b/i;
+  const NO_PAYMENT = /\b(?:kuch\s+nahi\s+diya|udhar|udhari|credit|baaki\s+(?:hai|rakho)|pay\s+later|unpaid)\b/i;
+
+  /**
+   * Free-speech understanding for a panel — NO field names needed.
+   * "500 diya" → paid 500 · "cash" / "UPI se diya" → mode · "250 gram" → qty+unit
+   * "total 600" / "600 ka" → total · "atta" → product · "Ramesh" → customer.
+   * Anything it is not sure about goes into `unclear` instead of being guessed.
+   */
+  function parseFreePanelSpeech(rawText, panelType) {
+    const out = { _unclear: [] };
+    const text = _normalizeTranscript(rawText || '');
+    if (!text) return out;
+    const lower = text.toLowerCase();
+
+    // Payment method
+    const mode = _detectPaymentMode(text);
+    if (mode) out.mode = mode;
+    if (NO_PAYMENT.test(lower)) { out.mode = 'credit'; out.paid = 0; }
+    if (FULL_PAID.test(lower)) out.fullPaid = true;
+
+    // Product
+    if (panelType !== 'payment') {
+      const prod = _matchProduct(text);
+      if (prod && prod.id) out.productId = prod.id;
+    }
+
+    // Customer (only names that exist in the customer list)
+    const cust = _findKnownCustomer(text);
+    if (cust) out.customer = cust.name;
+
+    // Quantity + unit ("250 gram", "dedh kilo", "2 litre")
+    const nums = _findSafeNumbers(text);
+    let qtyNum = null;
+    if (panelType !== 'payment') {
+      const u = _findUnit(text);
+      if (u) {
+        const before = nums.filter(n => n.index < u.index);
+        if (before.length) {
+          qtyNum = before[before.length - 1];
+          // only accept if the number is right before the unit (max 2 chars gap: "250 gram", "5kg")
+          const gap = text.slice(qtyNum.index + qtyNum.raw.length, u.index).trim();
+          if (gap.length <= 2) {
+            out.qty = qtyNum.value;
+            out.unit = _normUnit(u.normalised);
+          } else {
+            qtyNum = null;
+          }
+        }
+      }
+    }
+
+    // Money: every remaining number is classified by the words around it
+    const money = nums.filter(n => n !== qtyNum);
+    money.forEach(n => {
+      const after = text.slice(n.index + n.raw.length, n.index + n.raw.length + 30).toLowerCase();
+      const before = text.slice(Math.max(0, n.index - 18), n.index).toLowerCase();
+      const afterWords = after.replace(/^\s*(?:rupaye|rupaya|rupay|rs\.?|₹|inr)\s*/, ' ');
+      const paidCtx = PAID_WORDS.test(afterWords.slice(0, 22)) || /\b(?:received|paid|jama|advance)\s*$/.test(before);
+      const totalCtx = /^\s*(?:ka|ki|ke|nu)\b/.test(afterWords) || /\b(?:total|kul|bill|price|keemat|kimat)\s*(?:is|hai|=|:)?\s*$/.test(before);
+
+      if (panelType === 'payment') {
+        if (out.paid == null || paidCtx) out.paid = n.value;   // payment panel: any amount = amount paid
+        return;
+      }
+      if (totalCtx && out.total == null) out.total = n.value;
+      else if (paidCtx && (out.paid == null || out.paid === 0)) out.paid = n.value;
+      else out._unclear.push(`₹${n.value} — say "${n.value} diya" (paid) or "total ${n.value}".`);
+    });
+
+    return out;
+  }
+
+  // ============================================================
+  // PART B for voice.js — paste right AFTER parseFreePanelSpeech().
+  // Applies free speech to the open panel and keeps the total auto-calculated.
+  // Works for: 'sale' / 'payment' (voice confirmation card) and 'saleModal'
+  // (the manual New Sale modal in Customer History).
+  // ============================================================
+
+  const _MODE_LABELS = { cash: 'Cash', upi: 'UPI', bank: 'Bank Transfer', cheque: 'Cheque', credit: 'Credit (Udhari)', other: 'Other' };
+
+  function _flash(el) {
+    if (!el) return;
+    el.style.transition = 'background-color 0.25s ease';
+    el.style.backgroundColor = '#EDE9FB';
+    setTimeout(() => { el.style.backgroundColor = ''; }, 2000);
+  }
+
+  /**
+   * Recalculate the voice SALE confirmation card:
+   * total = price list × converted qty (unless the user typed/spoke a total),
+   * outstanding = total − paid. Shows a small note under the total.
+   */
+  function recalcSalePanel() {
+    const totalEl = document.getElementById('vc-total');
+    const paidEl = document.getElementById('vc-paid');
+    const outEl = document.getElementById('vc-outstanding');
+    const prodEl = document.getElementById('vc-product');
+    const qtyEl = document.getElementById('vc-qty');
+    const unitEl = document.getElementById('vc-unit');
+    if (!totalEl || !paidEl) return;
+
+    let note = document.getElementById('vc-total-note');
+    if (!note) {
+      note = document.createElement('div');
+      note.id = 'vc-total-note';
+      note.style.cssText = 'font-size:0.75rem;color:#6B7280;margin:-0.4rem 0 0.6rem;';
+      totalEl.parentNode.appendChild(note);
+    }
+
+    if (totalEl.dataset.manual !== 'true') {
+      const inv = (typeof AppData !== 'undefined' && AppData.inventory || []).find(i => i.id === (prodEl && prodEl.value));
+      const calc = calcLineTotal(inv, qtyEl && qtyEl.value, unitEl && unitEl.value);
+      if (calc.ok) {
+        totalEl.value = calc.total;
+        note.innerHTML = `Auto: ${qtyEl.value} ${unitEl.value} × ₹${inv.sellPrice}/${inv.unit} = <strong>₹${calc.total}</strong>`;
+        note.style.color = '#6B7280';
+      } else {
+        note.textContent = '⚠️ ' + calc.reason + ' Enter total manually.';
+        note.style.color = '#B45309';
+      }
+    } else {
+      note.textContent = 'Total entered manually (auto-calc off).';
+      note.style.color = '#6B7280';
+    }
+
+    if (paidEl.dataset.fullPaid === 'true') paidEl.value = totalEl.value;
+    if (outEl) outEl.value = Math.max(0, (parseFloat(totalEl.value) || 0) - (parseFloat(paidEl.value) || 0)).toFixed(2);
+  }
+
+  /** Wire auto-calc listeners on the sale card (call once after the card is in the DOM). */
+  function wireSalePanelAutoCalc(totalWasSpoken) {
+    const totalEl = document.getElementById('vc-total');
+    if (!totalEl) return;
+    totalEl.dataset.manual = totalWasSpoken ? 'true' : 'false';
+    totalEl.addEventListener('input', () => { totalEl.dataset.manual = 'true'; recalcSalePanel(); });
+    ['vc-product', 'vc-qty', 'vc-unit'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', recalcSalePanel);
+    });
+    const paidEl = document.getElementById('vc-paid');
+    if (paidEl) paidEl.addEventListener('input', () => { paidEl.dataset.fullPaid = 'false'; recalcSalePanel(); });
+    recalcSalePanel();
+  }
+
+  /**
+   * Apply free speech ("500 diya, UPI", "250 gram", "total 600") to the panel.
+   * `alreadySet` = field keys the old keyword engine already filled (they win).
+   * Returns { updated: [], unclear: [] }.
+   */
+  function _applyFreeSpeech(panelType, rawText, alreadySet) {
+    const res = { updated: [], unclear: [] };
+    const f = parseFreePanelSpeech(rawText, panelType === 'payment' ? 'payment' : 'sale');
+    res.unclear = f._unclear || [];
+    const skip = alreadySet || new Set();
+    const $ = id => document.getElementById(id);
+    const set = (el, val) => { if (el) { el.value = val; _flash(el); return true; } return false; };
+
+    if (panelType === 'sale' || panelType === 'payment') {
+      if (f.customer && !skip.has('customer') && set($('vc-customer'), f.customer)) res.updated.push('Customer ' + f.customer);
+      if (panelType === 'sale') {
+        if (f.productId && !skip.has('product') && set($('vc-product'), f.productId)) res.updated.push('Product');
+        if (f.qty != null && !skip.has('qty') && set($('vc-qty'), f.qty)) res.updated.push('Quantity ' + f.qty);
+        if (f.unit && !skip.has('unit')) {
+          const u = $('vc-unit');
+          if (u && Array.from(u.options).some(o => o.value === f.unit)) { set(u, f.unit); res.updated.push('Unit ' + f.unit); }
+        }
+        if (f.total != null && !skip.has('total') && set($('vc-total'), f.total)) { $('vc-total').dataset.manual = 'true'; res.updated.push('Total ₹' + f.total); }
+      }
+      const paidEl = $('vc-paid');
+      if (f.fullPaid && panelType === 'sale' && paidEl && !skip.has('paid')) { paidEl.dataset.fullPaid = 'true'; res.updated.push('Paid = full total'); }
+      else if (f.paid != null && !skip.has('paid') && set(paidEl, f.paid)) { if (paidEl) paidEl.dataset.fullPaid = 'false'; res.updated.push('Paid ₹' + f.paid); }
+      const modeEl = panelType === 'sale' ? $('vc-paymode') : $('vc-mode');
+      if (f.mode && !skip.has('mode') && modeEl && Array.from(modeEl.options).some(o => o.value === f.mode)) {
+        set(modeEl, f.mode); res.updated.push('Payment Method ' + (_MODE_LABELS[f.mode] || f.mode));
+        if (f.mode === 'credit' && paidEl) { paidEl.value = 0; paidEl.dataset.fullPaid = 'false'; }
+      }
+      if (panelType === 'sale') recalcSalePanel();
+      return res;
+    }
+
+    if (panelType === 'saleModal') {
+      // Manual "New Sale" modal in Customer History (owner-dashboard.html ids)
+      if (f.customer) {
+        const sel = $('saleCustId');
+        const c = (AppData.customers || []).find(x => x.name === f.customer);
+        if (sel && c) { set(sel, c.id); res.updated.push('Customer ' + c.name); }
+      }
+      const row = document.querySelector('#saleItemsBuilder .item-row:last-child');
+      if (row) {
+        const pSel = row.querySelector('.item-product');
+        if (f.productId && pSel) {
+          set(pSel, f.productId);
+          pSel.dispatchEvent(new Event('change', { bubbles: true }));   // fills price via existing handler
+          res.updated.push('Product');
+        }
+        const qEl = row.querySelector('.item-qty');
+        if (f.qty != null && qEl) { set(qEl, f.qty); res.updated.push('Quantity ' + f.qty); }
+        const uEl = row.querySelector('.item-unit');
+        if (f.unit && uEl) {
+          const want = f.unit === 'g' ? ['g', 'gram'] : f.unit === 'litre' ? ['litre', 'L', 'l'] : [f.unit];
+          const opt = Array.from(uEl.options).find(o => want.includes(o.value));
+          if (opt) { set(uEl, opt.value); res.updated.push('Unit ' + opt.value); }
+        }
+        if (qEl) qEl.dispatchEvent(new Event('input', { bubbles: true }));  // triggers recalcSaleTotal
+      }
+      const paidEl = $('salePaid');
+      if (f.fullPaid && paidEl) {
+        setTimeout(() => { set(paidEl, parseFloat(($('saleTotal') || {}).value) || 0); }, 50);
+        res.updated.push('Paid = full total');
+      } else if (f.paid != null && set(paidEl, f.paid)) res.updated.push('Paid ₹' + f.paid);
+      const modeEl = $('saleMode');
+      if (f.mode && modeEl && Array.from(modeEl.options).some(o => o.value === f.mode)) {
+        set(modeEl, f.mode); res.updated.push('Payment Method ' + (_MODE_LABELS[f.mode] || f.mode));
+      }
+      if (f.total != null) res.unclear.push(`Total is calculated from items. Heard ₹${f.total} — use Discount if the price was different.`);
+      return res;
+    }
+    return res;
+  }
+
   // ── Unified Spoken Changes Engine ────────────────────────
   /**
    * Parse spoken changes and apply them to fields in a panel.
@@ -1206,7 +1488,7 @@ const VoiceAI = (() => {
    * @param {string} rawText
    * @returns {{ success: boolean, updated: string[], skipped: string[], message?: string }}
    */
-  function _applySpokenChanges(panelType, rawText) {
+  function _applyKeywordChanges(panelType, rawText) {
     if (!rawText || !rawText.trim()) {
       return {
         success: false,
@@ -1682,6 +1964,33 @@ const VoiceAI = (() => {
     };
   }
 
+  function _applySpokenChanges(panelType, rawText) {
+    if (panelType === 'sale' || panelType === 'payment' || panelType === 'saleModal') {
+      const kw = (panelType === 'saleModal') ? { updated: [], skipped: [] } : _applyKeywordChanges(panelType, rawText);
+      const already = new Set();
+      (kw.updated || []).forEach(u => {
+        if (/^Customer/.test(u)) already.add('customer');
+        else if (/^Product/.test(u)) already.add('product');
+        else if (/^Quantity/.test(u)) already.add('qty');
+        else if (/^Unit/.test(u)) already.add('unit');
+        else if (/^Total/.test(u)) already.add(panelType === 'payment' ? 'paid' : 'total');
+        else if (/^Paid/.test(u)) already.add('paid');
+        else if (/^Payment Method/.test(u)) already.add('mode');
+      });
+      if (panelType === 'sale' && already.has('total')) {
+        const t = document.getElementById('vc-total'); if (t) t.dataset.manual = 'true';
+      }
+      const free = _applyFreeSpeech(panelType, rawText, already);
+      const updated = [...(kw.updated || []), ...free.updated];
+      return {
+        success: updated.length > 0,
+        updated,
+        skipped: free.updated.length ? free.unclear : [...(kw.skipped || []), ...free.unclear]
+      };
+    }
+    return _applyKeywordChanges(panelType, rawText);
+  }
+
   // ── Editable Confirmation Card ────────────────────────────
   /**
    * Display an editable confirmation card before saving voice record.
@@ -1755,7 +2064,7 @@ const VoiceAI = (() => {
             <span>🎤 Speak a change</span>
           </button>
           <div style="font-size:0.78rem;color:#6B7280;margin-top:6px;">
-            Say the field and value, e.g. 'total 600, paid 500, UPI'
+            Just speak naturally — e.g. '500 diya, UPI' · '250 gram' · 'total 600' · 'udhar'
           </div>
           <div id="vc-speech-feedback" style="display:none;margin-top:8px;font-size:0.85rem;line-height:1.4;"></div>
         </div>
@@ -1779,6 +2088,7 @@ const VoiceAI = (() => {
 
     overlay.appendChild(card);
     document.body.appendChild(overlay);
+    if (mode === 'sale') wireSalePanelAutoCalc(!!extracted._totalSpoken);
 
     // Dynamic auto-calculate for sale mode
     const totalInput = card.querySelector('#vc-total');
@@ -1875,11 +2185,10 @@ const VoiceAI = (() => {
                 msgHtml += `<div style="color:#15803D;font-weight:700;">✓ Updated: ${res.updated.join(', ')}</div>`;
               }
               if (res.skipped && res.skipped.length > 0) {
-                const skippedStr = res.skipped.join('", "');
-                msgHtml += `<div style="color:#B45309;font-size:0.8rem;margin-top:2px;">Not understood: "${skippedStr}". Say the field name, e.g. 'total 600'.</div>`;
+                msgHtml += `<div style="color:#B45309;font-size:0.8rem;margin-top:2px;">Please clarify: ${res.skipped.join(' · ')}</div>`;
               }
               if ((!res.updated || res.updated.length === 0) && (!res.skipped || res.skipped.length === 0)) {
-                msgHtml += `<div style="color:#B45309;font-weight:600;margin-top:2px;">Nothing understood. Say the field name, e.g. 'total 600'.</div>`;
+                msgHtml += `<div style="color:#B45309;font-weight:600;margin-top:2px;">Didn't catch that. Try: '500 diya, cash' or '2 kg atta'.</div>`;
               }
               speechFeedback.innerHTML = msgHtml;
             }
@@ -1930,6 +2239,28 @@ const VoiceAI = (() => {
           if (pSelect) {
             pSelect.style.borderColor = '#DC2626';
           }
+          return;
+        }
+      }
+
+      if (mode === 'payment') {
+        const modeEl = card.querySelector('#vc-mode');
+        if (modeEl && !modeEl.value) {
+          modeEl.style.borderColor = '#DC2626';
+          let err = card.querySelector('#vc-mode-error');
+          if (!err) {
+            err = document.createElement('div');
+            err.id = 'vc-mode-error';
+            err.style.cssText = 'color:#DC2626;font-size:0.8rem;margin-top:4px;font-weight:600;';
+            modeEl.parentNode.appendChild(err);
+          }
+          err.textContent = 'Select how the payment was received.';
+          modeEl.addEventListener('change', () => {
+            if (modeEl.value) {
+              modeEl.style.borderColor = '#D4CAF5';
+              if (err) err.remove();
+            }
+          }, { once: true });
           return;
         }
       }
@@ -2017,8 +2348,10 @@ const VoiceAI = (() => {
         ${field('vc-customer', 'Customer Name *', data.customer || '', 'text')}
         ${field('vc-paid', 'Amount Paid ₹ *', data.paid || '', 'number', 'min="0.01" step="0.01"')}
         ${selectField('vc-mode', 'Payment Mode', `
+          <option value="">Select method</option>
           <option value="cash" ${data.mode === 'cash' ? 'selected' : ''}>Cash</option>
           <option value="upi" ${data.mode === 'upi' ? 'selected' : ''}>UPI / GPay / PhonePe</option>
+          <option value="bank" ${data.mode === 'bank' ? 'selected' : ''}>Bank Transfer</option>
           <option value="cheque" ${data.mode === 'cheque' ? 'selected' : ''}>Cheque</option>
         `)}
       `;
@@ -2090,7 +2423,7 @@ const VoiceAI = (() => {
         ...base,
         customer: val('vc-customer') || 'Customer',
         paid: num('vc-paid'),
-        mode: val('vc-mode') || 'cash'
+        mode: val('vc-mode')
       };
     }
 
@@ -2375,6 +2708,9 @@ const VoiceAI = (() => {
     get isListening() { return _isListening; },
     listenOnce,
     stopOneShot,
+    parseFreePanelSpeech,
+    calcLineTotal,
+    findKnownCustomer: _findKnownCustomer,
     applySpokenChanges: _applySpokenChanges,
     _applySpokenChanges,
     matchProduct: _matchProduct,

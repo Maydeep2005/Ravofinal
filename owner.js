@@ -91,6 +91,53 @@
     return window.confirm(msg);
   }
 
+  // ===== SNIPPET 1: shared voice helpers (owner.js, near the other helpers at top) =====
+  /** Turn spoken search text into a clean query: "Priya ka khata dikhao" → "Priya Mehta" */
+  function cleanSearchSpeech(heard, allowProducts) {
+    let t = (typeof VoiceAI !== 'undefined' && VoiceAI.normalizeTranscript) ? VoiceAI.normalizeTranscript(heard) : (heard || '');
+    const known = (typeof VoiceAI !== 'undefined' && VoiceAI.findKnownCustomer) ? VoiceAI.findKnownCustomer(t) : null;
+    if (known) return { query: known.name, customer: known };
+    const filler = /\b(?:show|dikhao|dikhaao|dikha|batao|bata|search|find|open|history|khata|khaata|ledger|payment|payments|details|record|records|customer|grahak|ka|ki|ke|ko|nu|no|ni|of|for|the|please|mujhe|mera|meri|ji|bhai|sab|all|hai)\b/gi;
+    const cleaned = t.replace(filler, ' ').replace(/[^\p{L}\p{N}\s&.-]/gu, ' ').replace(/\s+/g, ' ').trim();
+    if (!cleaned) return { query: '', customer: null };
+    if (typeof VoiceAI !== 'undefined' && VoiceAI.fuzzyMatch) {
+      const fz = VoiceAI.fuzzyMatch(cleaned, AppData.customers || [], c => c.name);
+      if (fz.match) return { query: fz.match.name, customer: fz.match };
+    }
+    if (allowProducts && typeof VoiceAI !== 'undefined' && VoiceAI.matchProduct) {
+      const p = VoiceAI.matchProduct(cleaned);
+      if (p && p.id) return { query: p.name, customer: null };
+    }
+    return { query: cleaned, customer: null };
+  }
+
+  /**
+   * Attach a one-shot mic to any button. onHeard(text) is called with the transcript.
+   * Reuses VoiceAI.listenOnce (same engine as the "Speak a change" buttons).
+   */
+  function attachMic(btnId, onHeard, feedbackId) {
+    const btn = $(btnId);
+    if (!btn) return;
+    const idleHtml = btn.innerHTML;
+    const fb = feedbackId ? $(feedbackId) : null;
+    const say = (html) => { if (fb) { fb.style.display = 'block'; fb.innerHTML = html; } };
+    const reset = () => { btn.dataset.active = 'false'; btn.innerHTML = idleHtml; btn.classList.remove('listening'); };
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      if (typeof VoiceAI === 'undefined' || !VoiceAI.isSupported()) { showToast('Voice not supported in this browser. Use Chrome.', 'error'); return; }
+      if (btn.dataset.active === 'true') { VoiceAI.stopOneShot(); reset(); return; }
+      VoiceAI.stopOneShot();
+      const lang = VoiceAI.getSpeechLang ? VoiceAI.getSpeechLang() : 'en-IN';
+      VoiceAI.listenOnce({
+        lang,
+        onStart: () => { btn.dataset.active = 'true'; btn.innerHTML = '⏳'; btn.classList.add('listening'); say('<span style="color:#5426A8;font-weight:600;">🎙️ Listening…</span>'); },
+        onResult: (heard) => { reset(); if (heard) { say(`<span style="color:#3A1878;font-weight:600;">Heard: "${heard}"</span>`); onHeard(heard); } },
+        onError: (ev) => { reset(); const m = ev && ev.error === 'no-speech' ? 'No speech detected. Tap mic and speak.' : 'Mic error: ' + ((ev && ev.error) || 'unknown'); say(`<span style="color:#B45309;">${m}</span>`); showToast(m, 'warn'); },
+        onEnd: reset
+      }, lang);
+    });
+  }
+
   // ── Multilingual Translation Engine ────────────────────────
   function applyTranslations(lang) {
     const labels = (AppData.LABELS && (AppData.LABELS[lang] || AppData.LABELS.en)) || {};
@@ -409,6 +456,7 @@
   // SECTION 2: CUSTOMER HISTORY (Billing & Khata)
   // ══════════════════════════════════════════════════════════
   let custFilter = '';
+  let payFilter = '';
 
   function renderCustomers(filter) {
     if (filter !== undefined) custFilter = filter;
@@ -432,15 +480,19 @@
 
     tbody.innerHTML = sales.map((s, i) => {
       const items = s.items || [];
-      const prodNames = items.map(it => it.name).join('<br>');
+      const isOpening = s.openingBalance === true;
+      const oldKhataBadge = isOpening ? '<span class="badge badge-purple" style="font-size:0.7rem;margin-left:4px;">Old khata</span>' : '';
+      const prodNames = (items.map(it => it.name).join('<br>') || '—') + oldKhataBadge;
       const prodQtys = items.map(it => it.qty).join('<br>');
       const prodUnits = items.map(it => it.unit).join('<br>');
+
+      const editBtn = isOpening ? '' : `<button class="btn btn-secondary btn-sm" onclick="OwnerDash.editSale('${s.id}')">✏️ Edit</button> `;
 
       return `<tr>
         <td><strong>${i + 1}</strong></td>
         <td style="white-space:nowrap;">${fmtDateTime(s.date)}</td>
         <td><strong>${getCustomerName(s.customerId)}</strong></td>
-        <td>${prodNames || '—'}</td>
+        <td>${prodNames}</td>
         <td>${prodQtys || '—'}</td>
         <td>${prodUnits || '—'}</td>
         <td><strong>${inr(s.total)}</strong></td>
@@ -448,8 +500,7 @@
         <td style="color:${(s.outstanding || 0) > 0 ? '#DC2626' : '#6B7280'};font-weight:700;">${inr(s.outstanding)}</td>
         <td>${getPaymentStatusBadge(s)}</td>
         <td style="white-space:nowrap;">
-          <button class="btn btn-secondary btn-sm" onclick="OwnerDash.editSale('${s.id}')">✏️ Edit</button>
-          <button class="btn btn-danger btn-sm" onclick="OwnerDash.deleteSale('${s.id}')">🗑️ Delete</button>
+          ${editBtn}<button class="btn btn-danger btn-sm" onclick="OwnerDash.deleteSale('${s.id}')">🗑️ Delete</button>
         </td>
       </tr>`;
     }).join('');
@@ -458,12 +509,24 @@
   function setupCustomerSearch() {
     $('custSearch').addEventListener('input', e => renderCustomers(e.target.value));
     $('addSaleBtn').addEventListener('click', () => openSaleModal(null));
+    attachMic('custSearchMic', (heard) => {
+      const { query } = cleanSearchSpeech(heard, true);
+      $('custSearch').value = query;
+      renderCustomers(query);
+      const empty = !!$('custTableBody').querySelector('td[colspan]');
+      const fb = $('custSearchFeedback');
+      if (fb) fb.innerHTML += empty
+        ? `<div style="color:#B45309;">No sales found for "${query}".</div>`
+        : `<div style="color:#15803D;font-weight:600;">Showing results for "${query}".</div>`;
+    }, 'custSearchFeedback');
   }
 
   // ── Sale Modal (Add / Edit) ────────────────────────────────
   let saleItemCount = 0;
 
   function openSaleModal(saleId) {
+    if (typeof VoiceAI !== 'undefined' && VoiceAI.stopOneShot) VoiceAI.stopOneShot();
+    resetModalMicUI('saleModal');
     saleItemCount = 0;
     $('saleEditId').value = saleId || '';
     $('saleModalTitle').textContent = saleId ? 'Edit Sale Record' : 'Create New Customer Sale';
@@ -590,17 +653,13 @@
       const invId = row.querySelector('.item-product').value;
       const inv = getInventoryItem(invId);
 
-      // Unit conversion for pricing if unit is gram vs kg or ml vs litre
       let effectiveQty = qty;
-      if (inv && (unit === 'g' || unit === 'gram') && inv.unit === 'kg') {
-        effectiveQty = qty / 1000;
-      } else if (inv && unit === 'ml' && (inv.unit === 'litre' || inv.unit === 'L')) {
-        effectiveQty = qty / 1000;
+      if (inv && typeof AppData.convertUnit === 'function') {
+        effectiveQty = AppData.convertUnit(qty, unit === 'gram' ? 'g' : unit, inv.unit);
       }
-
-      const total = effectiveQty * price;
+      const total = Math.round(Math.round(price * 100) * effectiveQty) / 100;   // exact to the paisa
       row.querySelector('.item-total').value = total.toFixed(2);
-      subtotal += total;
+      subtotal = Math.round((subtotal + total) * 100) / 100;
     });
     const disc = parseFloat($('saleDiscount').value) || 0;
     const grandTotal = Math.max(0, subtotal - disc);
@@ -765,6 +824,8 @@
   }
 
   function closeSaleModal() {
+    if (typeof VoiceAI !== 'undefined' && VoiceAI.stopOneShot) VoiceAI.stopOneShot();
+    resetModalMicUI('saleModal');
     $('saleModal').classList.remove('open');
   }
 
@@ -1026,7 +1087,11 @@
   // ══════════════════════════════════════════════════════════
   // SECTION 4: PAYMENTS & KHATA
   // ══════════════════════════════════════════════════════════
-  function renderPayments() {
+  function renderPayments(filter) {
+    if (filter !== undefined) payFilter = (filter || '').trim();
+    const f = payFilter.toLowerCase();
+    const matchCustIds = f ? new Set((AppData.customers || []).filter(c => c.name.toLowerCase().includes(f)).map(c => c.id)) : null;
+
     const container = $('paymentsContent');
 
     const customerBalances = {};
@@ -1042,79 +1107,99 @@
     });
 
     const custIds = Object.keys(customerBalances);
-    let html = '';
-
-    if (custIds.length === 0) {
-      html = '<div class="alert alert-info">✅ <strong>All Clear!</strong> No customers currently have outstanding balances.</div>';
-    } else {
-      const totalDue = Object.values(customerBalances).reduce((acc, c) => acc + c.totalOutstanding, 0);
-      html = `<div class="alert alert-warn">
-        ⚠️ <strong>${custIds.length} customer(s)</strong> have pending dues. Total outstanding across all customers: <strong>${inr(totalDue)}</strong>
-      </div>`;
-
-      custIds.forEach(custId => {
-        const cust = (AppData.customers || []).find(c => c.id === custId);
-        const info = customerBalances[custId];
-        const custName = cust ? cust.name : custId;
-        const custPhone = cust && cust.phone ? `📞 ${cust.phone}` : '';
-        const creditLimit = cust && cust.creditLimit ? `Credit limit: ${inr(cust.creditLimit)}` : '';
-
-        html += `
-          <div class="payment-customer-card">
-            <div class="payment-customer-info">
-              <div class="name">${custName}</div>
-              <div class="phone">${custPhone} ${creditLimit ? ' &nbsp;•&nbsp; ' + creditLimit : ''}</div>
-              <div style="font-size:0.82rem;color:#6B7280;margin-top:4px;">
-                ${info.sales.length} unpaid / partially paid invoice(s)
-              </div>
-            </div>
-            <div>
-              <div class="payment-amount">${inr(info.totalOutstanding)} due</div>
-            </div>
-            <div>
-              <button class="btn btn-primary btn-sm" onclick="OwnerDash.openPaymentForCustomer('${custId}')">💳 Record Payment</button>
-            </div>
-          </div>`;
-
-        // Payment history for this specific customer
-        const custPayments = (AppData.payments || [])
-          .filter(p => p.customerId === custId)
-          .sort((a, b) => new Date(b.date) - new Date(a.date));
-
-        if (custPayments.length > 0) {
-          html += `<div style="margin: -6px 0 16px 20px;">
-            <div style="font-size:0.8rem;color:#6B7280;margin-bottom:6px;font-weight:700;">Customer Payment History</div>
-            <div class="table-wrap" style="box-shadow:none;border:1px solid #E5E7EB;">
-              <table class="data-table">
-                <thead><tr><th>Date</th><th>Amount ₹</th><th>Mode</th><th>Reference / Note</th><th>Actions</th></tr></thead>
-                <tbody>
-                  ${custPayments.map(p => `<tr>
-                    <td>${fmtDateTime(p.date)}</td>
-                    <td><strong style="color:#059669;">${inr(p.amount)}</strong></td>
-                    <td><span class="badge badge-purple">${p.mode}</span></td>
-                    <td>${p.note || '—'}</td>
-                    <td>
-                      <button class="btn btn-secondary btn-sm" onclick="OwnerDash.openEditPayment('${p.id}')">✏️ Edit</button>
-                      <button class="btn btn-danger btn-sm" onclick="OwnerDash.deletePayment('${p.id}')">🗑️</button>
-                    </td>
-                  </tr>`).join('')}
-                </tbody>
-              </table>
-            </div>
-          </div>`;
-        }
-      });
+    const shownCustIds = matchCustIds ? custIds.filter(id => matchCustIds.has(id)) : custIds;
+    let noticeHtml = '';
+    if (matchCustIds) {
+      if (matchCustIds.size === 0) {
+        noticeHtml = `<div class="alert alert-danger">❌ No customer named "<strong>${payFilter}</strong>" found.</div>`;
+      } else {
+        matchCustIds.forEach(id => {
+          if (customerBalances[id]) return;
+          const c = AppData.customers.find(x => x.id === id);
+          const pays = (AppData.payments || []).filter(p => p.customerId === id);
+          const paidTotal = pays.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+          noticeHtml += `<div class="alert alert-info">✅ <strong>${c.name}</strong> — Khata clear, no pending dues.` +
+            (pays.length ? ` ${pays.length} payment(s) received, total ${inr(paidTotal)} — see table below.` : ' No payment records yet.') + `</div>`;
+        });
+      }
     }
 
+    let html = noticeHtml;
+
+    if (!matchCustIds) {
+      if (custIds.length === 0) {
+        html += '<div class="alert alert-info">✅ <strong>All Clear!</strong> No customers currently have outstanding balances.</div>';
+      } else {
+        const totalDue = Object.values(customerBalances).reduce((acc, c) => acc + c.totalOutstanding, 0);
+        html += `<div class="alert alert-warn">
+          ⚠️ <strong>${custIds.length} customer(s)</strong> have pending dues. Total outstanding across all customers: <strong>${inr(totalDue)}</strong>
+        </div>`;
+      }
+    }
+
+    shownCustIds.forEach(custId => {
+      const cust = (AppData.customers || []).find(c => c.id === custId);
+      const info = customerBalances[custId];
+      const custName = cust ? cust.name : custId;
+      const custPhone = cust && cust.phone ? `📞 ${cust.phone}` : '';
+      const creditLimit = cust && cust.creditLimit ? `Credit limit: ${inr(cust.creditLimit)}` : '';
+
+      html += `
+        <div class="payment-customer-card">
+          <div class="payment-customer-info">
+            <div class="name">${custName}</div>
+            <div class="phone">${custPhone} ${creditLimit ? ' &nbsp;•&nbsp; ' + creditLimit : ''}</div>
+            <div style="font-size:0.82rem;color:#6B7280;margin-top:4px;">
+              ${info.sales.length} unpaid / partially paid invoice(s)
+            </div>
+          </div>
+          <div>
+            <div class="payment-amount">${inr(info.totalOutstanding)} due</div>
+          </div>
+          <div>
+            <button class="btn btn-primary btn-sm" onclick="OwnerDash.openPaymentForCustomer('${custId}')">💳 Record Payment</button>
+          </div>
+        </div>`;
+
+      // Payment history for this specific customer
+      const custPayments = (AppData.payments || [])
+        .filter(p => p.customerId === custId)
+        .sort((a, b) => new Date(b.date) - new Date(a.date));
+
+      if (custPayments.length > 0) {
+        html += `<div style="margin: -6px 0 16px 20px;">
+          <div style="font-size:0.8rem;color:#6B7280;margin-bottom:6px;font-weight:700;">Customer Payment History</div>
+          <div class="table-wrap" style="box-shadow:none;border:1px solid #E5E7EB;">
+            <table class="data-table">
+              <thead><tr><th>Date</th><th>Amount ₹</th><th>Mode</th><th>Reference / Note</th><th>Actions</th></tr></thead>
+              <tbody>
+                ${custPayments.map(p => `<tr>
+                  <td>${fmtDateTime(p.date)}</td>
+                  <td><strong style="color:#059669;">${inr(p.amount)}</strong></td>
+                  <td><span class="badge badge-purple">${p.mode}</span></td>
+                  <td>${p.note || '—'}</td>
+                  <td>
+                    <button class="btn btn-secondary btn-sm" onclick="OwnerDash.openEditPayment('${p.id}')">✏️ Edit</button>
+                    <button class="btn btn-danger btn-sm" onclick="OwnerDash.deletePayment('${p.id}')">🗑️</button>
+                  </td>
+                </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+      }
+    });
+
     // Master list of all payment transactions
+    const filteredPayments = (AppData.payments || []).filter(p => !matchCustIds || matchCustIds.has(p.customerId));
     html += `<div class="section-title" style="font-size:1.05rem;margin-top:24px;">📜 All Recorded Payments &amp; Corrections</div>
       <div class="table-wrap">
         <table class="data-table">
           <thead><tr><th>#</th><th>Date</th><th>Customer</th><th>Sale ID</th><th>Amount ₹</th><th>Mode</th><th>Note</th><th>Actions</th></tr></thead>
           <tbody>
-            ${(AppData.payments || []).length === 0
+            ${filteredPayments.length === 0
               ? '<tr><td colspan="8" style="text-align:center;color:#888;padding:20px;">No payments recorded yet.</td></tr>'
-              : [...AppData.payments].sort((a, b) => new Date(b.date) - new Date(a.date)).map((p, i) =>
+              : [...filteredPayments].sort((a, b) => new Date(b.date) - new Date(a.date)).map((p, i) =>
                 `<tr>
                   <td>${i + 1}</td>
                   <td>${fmtDateTime(p.date)}</td>
@@ -1196,6 +1281,27 @@
     $('editPaymentSaveBtn').addEventListener('click', saveEditPayment);
     $('editPaymentCancelBtn').addEventListener('click', closeEditPaymentModal);
     $('editPaymentModal').addEventListener('click', e => { if (e.target === $('editPaymentModal')) closeEditPaymentModal(); });
+  }
+
+  function setupPaymentSearch() {
+    const input = $('paySearch');
+    if (!input) return;
+    input.addEventListener('input', e => renderPayments(e.target.value));
+    attachMic('paySearchMic', (heard) => {
+      const { query, customer } = cleanSearchSpeech(heard, false);
+      input.value = query;
+      renderPayments(query);
+      let msg;
+      const cust = customer || (AppData.customers || []).find(c => c.name.toLowerCase().includes(query.toLowerCase()));
+      if (!query || !cust) msg = `Customer ${query || ''} not found.`;
+      else {
+        const due = AppData.calculateOutstanding(cust.id);
+        msg = due > 0 ? `${cust.name} has ${inr(due)} pending.` : `${cust.name}'s khata is clear. No pending dues.`;
+      }
+      const fb = $('paySearchFeedback');
+      if (fb) fb.innerHTML += `<div style="font-weight:600;color:#5426A8;">${msg}</div>`;
+      if (VoiceAI.speakText) VoiceAI.speakText(msg.replace('₹', 'rupees '), VoiceAI.getSpeechLang ? VoiceAI.getSpeechLang() : 'en-IN');
+    }, 'paySearchFeedback');
   }
 
   // ── Payment Editing & Deletion ────────────────────────────
@@ -1480,11 +1586,10 @@
               msgHtml += `<div style="color:#15803D;font-weight:700;">✓ Updated: ${res.updated.join(', ')}</div>`;
             }
             if (res.skipped && res.skipped.length > 0) {
-              const skippedStr = res.skipped.join('", "');
-              msgHtml += `<div style="color:#B45309;font-size:0.8rem;margin-top:2px;">Not understood: "${skippedStr}". Say the field name, e.g. 'total 600'.</div>`;
+              msgHtml += `<div style="color:#B45309;font-size:0.8rem;margin-top:2px;">Please clarify: ${res.skipped.join(' · ')}</div>`;
             }
             if ((!res.updated || res.updated.length === 0) && (!res.skipped || res.skipped.length === 0)) {
-              msgHtml += `<div style="color:#B45309;font-weight:600;margin-top:2px;">Nothing understood. Say the field name, e.g. 'total 600'.</div>`;
+              msgHtml += `<div style="color:#B45309;font-weight:600;margin-top:2px;">Didn't catch that. Try: '500 diya, cash' or '2 kg atta'.</div>`;
             }
             feedback.innerHTML = msgHtml;
           }
@@ -1510,6 +1615,7 @@
   }
 
   function setupModalMicButtons() {
+    setupPanelSpeakButton('saleModalSpeakBtn', 'saleModalSpeechFeedback', 'saleModal');
     setupPanelSpeakButton('prodModalSpeakBtn', 'prodModalSpeechFeedback', 'productModal');
     setupPanelSpeakButton('fbModalSpeakBtn', 'fbModalSpeechFeedback', 'feedbackModal');
   }
@@ -1699,6 +1805,7 @@ _Generated by Ravo Voice-First Business App_`;
           <td><span class="badge badge-red">❌ Strictly Hidden (No Access)</span></td>
           <td><span class="badge badge-green">✓ Incoming Stock Entry Only</span></td>
           <td>${fmtDateTime(w.createdAt)}</td>
+          <td><button class="btn btn-secondary btn-sm" onclick="OwnerDash.openWorkerModal('${w.id}')">✏️ Edit</button></td>
         </tr>
       `).join('');
     }
@@ -1741,6 +1848,95 @@ _Generated by Ravo Voice-First Business App_`;
     const url = window.location.origin + window.location.pathname.replace('owner-dashboard.html', 'index.html');
     const text = `Join Ravo business management! Use worker invitation code: *${code}* to record incoming stock at: ${url}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+  }
+
+  // ===== SNIPPET 2: worker speech parser (owner.js, Staff section) =====
+  function parseWorkerSpeech(heard) {
+    const t = (typeof VoiceAI !== 'undefined' && VoiceAI.normalizeTranscript) ? VoiceAI.normalizeTranscript(heard) : (heard || '');
+    const out = {};
+    const KEYS = '(?:naam|name|username|user\\s*name|user\\s*id|password|pass\\s*word|language|bhasha|bhasa)';
+    const grab = (re) => { const m = t.match(re); return m ? m[1].trim() : ''; };
+    const name = grab(new RegExp('\\b(?:naam|name)\\b\\s*(?:is|hai|=|:)?\\s*(.+?)(?=\\s*(?:,|\\b' + KEYS + '\\b|$))', 'i'));
+    const user = grab(new RegExp('\\b(?:username|user\\s*name|user\\s*id)\\b\\s*(?:is|hai|=|:)?\\s*(.+?)(?=\\s*(?:,|\\b' + KEYS + '\\b|$))', 'i'));
+    const pass = grab(new RegExp('\\b(?:password|pass\\s*word)\\b\\s*(?:is|hai|=|:)?\\s*(.+?)(?=\\s*(?:,|\\b' + KEYS + '\\b|$))', 'i'));
+    if (name) out.name = name.replace(/\b\w/g, c => c.toUpperCase());
+    if (user) out.username = user.toLowerCase().replace(/\s+/g, '').replace(/[^a-z0-9_.]/g, '');
+    if (pass) out.password = pass.replace(/\s+/g, '');
+    if (/\b(?:hindi|हिंदी|हिन्दी)\b/i.test(t)) out.lang = 'hi';
+    else if (/\b(?:gujarati|ગુજરાતી)\b/i.test(t)) out.lang = 'gu';
+    else if (/\b(?:english|angrezi)\b/i.test(t)) out.lang = 'en';
+    if (!name && !user && !pass && !out.lang) {
+      const bare = t.replace(/[^\p{L}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+      if (bare && bare.split(' ').length <= 4) out.name = bare.replace(/\b\w/g, c => c.toUpperCase());
+    }
+    return out;
+  }
+
+  function openWorkerModal(userId) {
+    if (typeof VoiceAI !== 'undefined' && VoiceAI.stopOneShot) VoiceAI.stopOneShot();
+    const u = userId ? (AppData.users || []).find(x => x.id === userId && x.role === 'worker') : null;
+    $('workerEditId').value = u ? u.id : '';
+    $('workerModalTitle').textContent = u ? 'Edit Worker' : 'Add Worker';
+    $('workerName').value = u ? u.name : '';
+    $('workerUsername').value = u ? u.username : '';
+    $('workerPassword').value = '';
+    $('workerPasswordHint').textContent = u ? 'Leave blank to keep current password' : 'Min 6 characters';
+    $('workerLang').value = (u && u.lang) || 'en';
+    const fb = $('workerModalSpeechFeedback'); if (fb) { fb.style.display = 'none'; fb.innerHTML = ''; }
+    $('workerModal').classList.add('open');
+  }
+
+  function closeWorkerModal() {
+    if (typeof VoiceAI !== 'undefined' && VoiceAI.stopOneShot) VoiceAI.stopOneShot();
+    $('workerModal').classList.remove('open');
+  }
+
+  function saveWorker() {
+    const id = $('workerEditId').value;
+    const name = $('workerName').value.trim();
+    const username = $('workerUsername').value.trim().toLowerCase();
+    const password = $('workerPassword').value.trim();
+    const lang = $('workerLang').value;
+    if (!name) { showToast('Worker name is required.', 'error'); return; }
+    if (!/^[a-z0-9_.]{3,20}$/.test(username)) { showToast('Username: 3–20 letters/numbers, no spaces.', 'error'); return; }
+    if ((AppData.users || []).some(u => u.username.toLowerCase() === username && u.id !== id)) { showToast('Username already taken.', 'error'); return; }
+    if (!id && password.length < 6) { showToast('Password must be at least 6 characters.', 'error'); return; }
+    if (id && password && password.length < 6) { showToast('New password must be at least 6 characters.', 'error'); return; }
+    if (!['en', 'hi', 'gu'].includes(lang)) { showToast('Choose a language.', 'error'); return; }
+    if (id) {
+      const u = AppData.users.find(x => x.id === id && x.role === 'worker');
+      if (!u) { showToast('Worker not found.', 'error'); return; }
+      u.name = name; u.username = username; u.lang = lang;
+      if (password) u.password = password;
+      AppData.addAuditEntry('WORKER_EDITED', `Worker ${name} (${username}) updated.`);
+    } else {
+      AppData.users.push({ id: genId('u'), username, password, role: 'worker', name, avatar: '👷', lang,
+        inviteCode: AppData.inviteCode || 'RAVO2024', createdAt: today() });
+      AppData.addAuditEntry('WORKER_ADDED', `New worker ${name} (${username}) registered by owner.`);
+    }
+    AppData.saveData();
+    closeWorkerModal();
+    renderTeam();
+    showToast(id ? `Worker ${name} updated.` : `Worker ${name} added. They can log in as "${username}".`, 'success');
+  }
+
+  function setupWorkerModal() {
+    if (!$('workerModal')) return;
+    $('workerCancelBtn').addEventListener('click', closeWorkerModal);
+    $('workerSaveBtn').addEventListener('click', saveWorker);
+    $('workerModal').addEventListener('click', e => { if (e.target === $('workerModal')) closeWorkerModal(); });
+    attachMic('workerModalSpeakBtn', (heard) => {
+      const w = parseWorkerSpeech(heard);
+      const done = [];
+      if (w.name) { $('workerName').value = w.name; done.push('Name ' + w.name); }
+      if (w.username) { $('workerUsername').value = w.username; done.push('Username ' + w.username); }
+      if (w.password) { $('workerPassword').value = w.password; done.push('Password (hidden)'); }
+      if (w.lang) { $('workerLang').value = w.lang; done.push('Language ' + w.lang.toUpperCase()); }
+      const fb = $('workerModalSpeechFeedback');
+      if (fb) fb.innerHTML += done.length
+        ? `<div style="color:#15803D;font-weight:700;">✓ Updated: ${done.join(', ')}</div>`
+        : `<div style="color:#B45309;">Didn't catch that. Try: "naam Ravi Kumar, username ravi, language Hindi".</div>`;
+    }, 'workerModalSpeechFeedback');
   }
 
   // ══════════════════════════════════════════════════════════
@@ -2085,7 +2281,8 @@ _Generated by Ravo Voice-First Business App_`;
 
       const qty = parseFloat(confirmed.qty) || 1;
       const unit = confirmed.unit || (inv ? inv.unit : 'kg');
-      const total = parseFloat(confirmed.total) || (inv ? (inv.sellPrice * qty) : 0);
+      const autoCalc = (inv && VoiceAI.calcLineTotal) ? VoiceAI.calcLineTotal(inv, qty, unit) : { ok: false, total: 0 };
+      const total = parseFloat(confirmed.total) || (autoCalc.ok ? autoCalc.total : 0);
       const paid = parseFloat(confirmed.paid) || 0;
       const outstanding = Math.max(0, total - paid);
       const price = inv ? inv.sellPrice : (qty > 0 ? (total / qty) : total);
@@ -2188,27 +2385,20 @@ _Generated by Ravo Voice-First Business App_`;
       }
 
     } else if (mode === 'payment') {
-      const custName = (confirmed.customer || '').toLowerCase().trim();
-      const cust = (AppData.customers || []).find(c => c.name.toLowerCase().includes(custName));
+      const name = (confirmed.customer || '').toLowerCase().trim();
+      const cust = name ? ((AppData.customers || []).find(c => c.name.toLowerCase() === name) || (AppData.customers || []).find(c => c.name.toLowerCase().includes(name))) : null;
       const amount = parseFloat(confirmed.paid) || 0;
-
-      if (!cust) {
-        showToast(`Customer "${confirmed.customer}" not found in database.`, 'error');
-        return;
-      }
-      if (amount <= 0) {
-        showToast('Payment amount must be greater than 0.', 'error');
-        return;
-      }
-
-      openPaymentForCustomer(cust.id);
-      setTimeout(() => {
-        $('paymentAmount').value = amount;
-      }, 250);
-      showToast(`Pre-filled payment of ${inr(amount)} for ${cust.name}.`, 'info');
-
-      const paymentSummary = `Payment: ${cust.name}, ${inr(amount)}`;
-      logVoiceHistory('payment', confirmed._transcript || '', 'saved', paymentSummary, confirmed._lang);
+      const t = confirmed._transcript || '';
+      if (!cust) { showToast(`Customer "${confirmed.customer || ''}" not found in database.`, 'error'); logVoiceHistory('payment', t, 'no-match', 'Customer not found', confirmed._lang); return; }
+      if (amount <= 0) { showToast('Payment amount must be greater than 0.', 'error'); return; }
+      if (!confirmed.mode) { showToast('Please select the payment method.', 'error'); return; }
+      const res = AppData.recordCustomerPayment(cust.id, amount, confirmed.mode, currentUser ? currentUser.id : 'u1', t ? `Voice: "${t}"` : 'Voice payment');
+      if (!res.ok) { showToast(res.error, 'error'); logVoiceHistory('payment', t, 'no-match', res.error, confirmed._lang); return; }
+      AppData.addAuditEntry('VOICE_PAYMENT', `Voice payment ${inr(amount)} (${confirmed.mode}) from ${cust.name}. Remaining due ${inr(res.remainingDue)}`);
+      logVoiceHistory('payment', t, 'saved', `Payment: ${cust.name}, ${inr(amount)} ${confirmed.mode.toUpperCase()} · Due left ${inr(res.remainingDue)}`, confirmed._lang);
+      renderPayments(); renderOverview(); renderCustomers();
+      if (VoiceAI.speakText) VoiceAI.speakText(`${cust.name} se ${amount} rupaye mile. Baaki ${res.remainingDue} rupaye.`, 'hi-IN');
+      showToast(`✅ ${inr(amount)} (${confirmed.mode.toUpperCase()}) received from ${cust.name}. Due left: ${inr(res.remainingDue)}`, 'success');
 
     } else if (mode === 'feedback') {
       const custName = (confirmed.customer || '').toLowerCase().trim();
@@ -2300,9 +2490,11 @@ _Generated by Ravo Voice-First Business App_`;
         urgent = currentStock <= 0 || currentStock <= (Number(inv.minStock) || 5);
       }
 
-      const vendor = (AppData.vendors || []).find(v => v.id === inv.vendorId || v.name === inv.vendorId || v.name === inv.supplier) || null;
-      const vendorName = vendor ? vendor.name : (inv.supplier || 'Primary Supplier');
-      const vendorPhone = (vendor && vendor.phone) ? vendor.phone.replace(/[^0-9]/g, '') : '';
+      const vendor = (AppData.vendors || []).find(v =>
+        v.id === inv.vendor || v.id === inv.vendorId || v.name === inv.vendor || v.name === inv.vendorId || v.name === inv.supplier) || null;
+      const vendorName = vendor ? vendor.name : 'Vendor not set';
+      let vendorPhone = (vendor && vendor.phone) ? vendor.phone.replace(/[^0-9]/g, '') : '';
+      if (vendorPhone.length === 10) vendorPhone = '91' + vendorPhone;   // wa.me needs country code
       const estimatedCost = Math.round(suggestedQty * (Number(inv.buyPrice) || 0));
 
       const msg = `Hi ${vendorName}, restock order for ${inv.name}: ${suggestedQty} ${inv.unit}. Current stock is ${currentStock} ${inv.unit}. Please confirm dispatch date.`;
@@ -2693,13 +2885,14 @@ _Generated by Ravo Voice-First Business App_`;
         `;
         spokenSummary = "Here is the stock run-out forecast for all inventory items based on 14-day daily sales.";
       } else {
+        const matchedVendor = (AppData.vendors || []).find(v => v.id === matchedInv.vendor || v.name === matchedInv.vendor) || null;
         const item = insights.find(i => i.id === matchedInv.id) || {
           currentStock: matchedInv.quantity,
           unit: matchedInv.unit,
           hasHistory: false,
           averageDaily: 0,
           daysLeft: null,
-          vendorName: matchedInv.supplier || 'Supplier',
+          vendorName: matchedVendor ? matchedVendor.name : 'Vendor not set',
           waUrl: '#'
         };
 
@@ -3145,6 +3338,7 @@ _Generated by Ravo Voice-First Business App_`;
     copyInviteCode,
     shareInviteWhatsApp,
     shareReportWhatsApp,
+    openWorkerModal,
     searchJump,
     triggerVoicePreset,
     clearVoiceHistory,
@@ -3170,6 +3364,7 @@ _Generated by Ravo Voice-First Business App_`;
     setupSaleModal();
     setupProductModal();
     setupPaymentModal();
+    setupPaymentSearch();
     setupFeedbackModal();
     setupFeedbackSearch();
     setupCustomerSearch();
@@ -3178,6 +3373,7 @@ _Generated by Ravo Voice-First Business App_`;
     setupStarPicker();
     setupVoice();
     setupModalMicButtons();
+    setupWorkerModal();
     setupCopilot();
 
     renderOverview();

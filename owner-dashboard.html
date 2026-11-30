@@ -440,8 +440,10 @@
 
         <div class="search-row">
           <input type="text" class="search-input" id="custSearch" placeholder="🔍 Search by customer name or product…" />
+          <button type="button" class="btn btn-secondary" id="custSearchMic" title="Search by voice">🎤</button>
           <button class="btn btn-primary" id="addSaleBtn">+ New Sale</button>
         </div>
+        <div id="custSearchFeedback" style="display:none;font-size:0.85rem;margin:-6px 0 12px;"></div>
 
         <div class="table-wrap">
           <table class="data-table" id="custTable">
@@ -502,6 +504,11 @@
       ═══════════════════════════════════════════ -->
       <section class="section" id="section-payments">
         <div class="section-title">💰 Outstanding Balances &amp; Payments</div>
+        <div class="search-row">
+          <input type="text" class="search-input" id="paySearch" placeholder="🔍 Search customer khata… (or tap 🎤 and say the name)" />
+          <button type="button" class="btn btn-secondary" id="paySearchMic" title="Search by voice">🎤</button>
+        </div>
+        <div id="paySearchFeedback" style="display:none;font-size:0.85rem;margin:-6px 0 12px;"></div>
         <div id="paymentsContent"></div>
       </section>
 
@@ -817,7 +824,10 @@
           </div>
         </div>
 
-        <div class="section-title" style="font-size:1.05rem;">👷 Registered Workers &amp; Access Controls</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:10px;">
+          <div class="section-title" style="font-size:1.05rem;margin:0;">👷 Registered Workers &amp; Access Controls</div>
+          <button class="btn btn-primary btn-sm" onclick="OwnerDash.openWorkerModal()">+ Add Worker</button>
+        </div>
         <div class="table-wrap">
           <table class="data-table">
             <thead>
@@ -829,6 +839,7 @@
                 <th>Customer / Pricing Access</th>
                 <th>Stock Access</th>
                 <th>Registered Date</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody id="workersTableBody"></tbody>
@@ -871,6 +882,16 @@
 <div class="modal-overlay" id="saleModal">
   <div class="modal-box" style="max-width:660px;">
     <div class="modal-title" id="saleModalTitle">New Sale</div>
+    <div style="margin-bottom:14px;background:#F8F6FD;border:1.5px solid #D4CAF5;border-radius:10px;padding:12px;text-align:center;">
+      <button type="button" class="btn-speak-change" id="saleModalSpeakBtn"
+        style="background:linear-gradient(135deg, #5426A8, #7B52D3);color:#fff;border:none;border-radius:20px;padding:8px 18px;font-size:0.92rem;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;box-shadow:0 2px 6px rgba(84,38,168,0.25);">
+        <span>🎤 Speak sale</span>
+      </button>
+      <div style="font-size:0.78rem;color:#6B7280;margin-top:6px;">
+        Just speak — e.g. 'Ramesh ne 2 kg atta liya, 50 diya, UPI'
+      </div>
+      <div id="saleModalSpeechFeedback" style="display:none;margin-top:8px;font-size:0.85rem;line-height:1.4;"></div>
+    </div>
     <input type="hidden" id="saleEditId" />
 
     <div class="form-row">
@@ -1053,6 +1074,7 @@
       <select class="form-control" id="paymentMode">
         <option value="cash">Cash</option>
         <option value="upi">UPI / GPay / PhonePe</option>
+        <option value="bank">Bank Transfer</option>
         <option value="cheque">Cheque</option>
       </select>
     </div>
@@ -1192,6 +1214,52 @@
     <div class="modal-actions">
       <button class="btn btn-secondary" id="editPaymentCancelBtn">Cancel</button>
       <button class="btn btn-primary" id="editPaymentSaveBtn">Update Payment</button>
+    </div>
+  </div>
+</div>
+
+<!-- Worker Modal (Add / Edit) -->
+<div class="modal-overlay" id="workerModal">
+  <div class="modal-box" style="max-width:460px;">
+    <div class="modal-title" id="workerModalTitle">Add Worker</div>
+    <input type="hidden" id="workerEditId" />
+
+    <div style="margin-bottom:14px;background:#F8F6FD;border:1.5px solid #D4CAF5;border-radius:10px;padding:12px;text-align:center;">
+      <button type="button" class="btn-speak-change" id="workerModalSpeakBtn"
+        style="background:linear-gradient(135deg, #5426A8, #7B52D3);color:#fff;border:none;border-radius:20px;padding:8px 18px;font-size:0.92rem;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;box-shadow:0 2px 6px rgba(84,38,168,0.25);">
+        <span>🎤 Speak details</span>
+      </button>
+      <div style="font-size:0.78rem;color:#6B7280;margin-top:6px;">
+        e.g. 'naam Ravi Kumar, username ravi, language Hindi'
+      </div>
+      <div id="workerModalSpeechFeedback" style="display:none;margin-top:8px;font-size:0.85rem;line-height:1.4;"></div>
+    </div>
+
+    <div class="form-group">
+      <label class="form-label">Worker Name *</label>
+      <input type="text" class="form-control" id="workerName" placeholder="e.g. Ravi Kumar" />
+    </div>
+    <div class="form-group">
+      <label class="form-label">Username *</label>
+      <input type="text" class="form-control" id="workerUsername" placeholder="e.g. ravi" />
+    </div>
+    <div class="form-group">
+      <label class="form-label">Password</label>
+      <input type="password" class="form-control" id="workerPassword" placeholder="Enter password…" />
+      <span class="form-hint" id="workerPasswordHint" style="font-size:0.78rem;color:#6B7280;">Min 6 characters</span>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Language</label>
+      <select class="form-control" id="workerLang">
+        <option value="en">English</option>
+        <option value="hi">हिंदी</option>
+        <option value="gu">ગુજરાતી</option>
+      </select>
+    </div>
+
+    <div class="modal-actions">
+      <button class="btn btn-secondary" id="workerCancelBtn">Cancel</button>
+      <button class="btn btn-primary" id="workerSaveBtn">Save Worker</button>
     </div>
   </div>
 </div>

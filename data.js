@@ -1130,6 +1130,58 @@ function deletePayment(paymentId) {
   return true;
 }
 
+// ── Customer-level payment (oldest unpaid invoice first) ─────
+/**
+ * Record a payment against a CUSTOMER (not one invoice).
+ * Pays oldest unpaid sales first, reusing recordPayment() for each part.
+ * @returns {{ ok: boolean, error?: string, payments?: object[], remainingDue?: number }}
+ */
+function recordCustomerPayment(customerId, amount, mode, collectedBy, note = '') {
+  const amt = Math.round((Number(amount) || 0) * 100) / 100;
+  if (!customerId || amt <= 0) return { ok: false, error: 'Invalid customer or amount.' };
+  if (!mode) return { ok: false, error: 'Payment method is required.' };
+  const due = (AppData.sales || [])
+    .filter(s => s.customerId === customerId && (Number(s.outstanding) || 0) > 0)
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const totalDue = Math.round(due.reduce((s, x) => s + (Number(x.outstanding) || 0), 0) * 100) / 100;
+  if (totalDue <= 0) return { ok: false, error: 'This customer has no pending dues (khata clear).' };
+  if (amt > totalDue) return { ok: false, error: `Amount ₹${amt} is more than total due ₹${totalDue}.` };
+
+  let left = amt;
+  const payments = [];
+  for (const sale of due) {
+    if (left <= 0) break;
+    const part = Math.round(Math.min(left, sale.outstanding) * 100) / 100;
+    const p = recordPayment(sale.id, part, mode, collectedBy, note);
+    if (p) { payments.push(p); left = Math.round((left - part) * 100) / 100; }
+  }
+  return { ok: payments.length > 0, payments, remainingDue: calculateOutstanding(customerId) };
+}
+
+/**
+ * One-time fix: some seed customers have `outstanding` (old khata) with no unpaid sale behind it
+ * (e.g. Ramesh Sharma: ₹1200 due, but all his sales are paid). Create a visible
+ * "Opening Balance" sale for the difference so dues and payments always match.
+ */
+function migrateOpeningBalances() {
+  if (AppData._openingBalanceMigrated) return;
+  (AppData.customers || []).forEach(c => {
+    const fromSales = calculateOutstanding(c.id);
+    const diff = Math.round(((Number(c.outstanding) || 0) - fromSales) * 100) / 100;
+    if (diff > 0) {
+      AppData.sales.push({
+        id: genId('s'), date: c.joinedAt || '2024-01-01', customerId: c.id,
+        items: [{ inventoryId: '', name: 'Opening Balance (old khata)', qty: 1, unit: 'pcs', price: diff, total: diff }],
+        subtotal: diff, discount: 0, total: diff, paidAmount: 0, paymentMode: 'credit',
+        outstanding: diff, stockDeducted: false, openingBalance: true, worker: 'u1',
+        note: 'Opening balance carried from old khata'
+      });
+    }
+  });
+  AppData._openingBalanceMigrated = true;
+  saveData();
+}
+
 // ── Low-Stock & Restocking Helpers ───────────────────────────
 function getLowStockItems() {
   return AppData.inventory.filter(i => i.quantity <= i.minStock);
@@ -1321,6 +1373,7 @@ AppData.addWorkerStock = addWorkerStock;
 AppData.calculateOutstanding = calculateOutstanding;
 AppData.getPaymentStatus = getPaymentStatus;
 AppData.recordPayment = recordPayment;
+AppData.recordCustomerPayment = recordCustomerPayment;
 AppData.editPayment = editPayment;
 AppData.deletePayment = deletePayment;
 AppData.getLowStockItems = getLowStockItems;
@@ -1350,6 +1403,7 @@ AppData.LABELS = LABELS;
   AppData.calculateOutstanding = calculateOutstanding;
   AppData.getPaymentStatus = getPaymentStatus;
   AppData.recordPayment = recordPayment;
+  AppData.recordCustomerPayment = recordCustomerPayment;
   AppData.editPayment = editPayment;
   AppData.deletePayment = deletePayment;
   AppData.getLowStockItems = getLowStockItems;
@@ -1362,6 +1416,7 @@ AppData.LABELS = LABELS;
 
   if (!Array.isArray(AppData.auditLog)) AppData.auditLog = [];
   if (!AppData.inviteCode) AppData.inviteCode = 'RAVO2024';
+  migrateOpeningBalances();
 
   if (typeof window !== 'undefined') {
     window.AppData = AppData;
