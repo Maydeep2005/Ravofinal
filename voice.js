@@ -4,8 +4,10 @@
 // Developed by Team Maydeep for Ravo
 // ============================================================
 
+const VOICE_DEBUG = true;
+
 const VoiceAI = (() => {
-  // ── State ──────────────────────────────────────────────────
+  // ── Diagnostics & State ─────────────────────────────────────
   let _recognition = null;
   let _activeMode = null;
   let _activeCallback = null;
@@ -13,20 +15,131 @@ const VoiceAI = (() => {
   let _fallbackContainer = null;
   let _accumulatedFinal = '';
   let _silenceTimer = null;
+  let _lastConfidence = 1.0;
+  let _lastAlternatives = [];
 
-  // ── Hindi/Gujarati number words map ───────────────────────
-  const WORD_NUMBERS = {
-    'ek': 1, 'do': 2, 'teen': 3, 'char': 4, 'paanch': 5, 'panch': 5,
-    'chhe': 6, 'che': 6, 'saat': 7, 'sat': 7, 'aath': 8, 'ath': 8, 'nau': 9, 'nav': 9, 'das': 10,
-    'gyarah': 11, 'barah': 12, 'terah': 13, 'chaudah': 14,
-    'pandrah': 15, 'solah': 16, 'satrah': 17, 'atharah': 18,
-    'unnees': 19, 'bees': 20, 'vis': 20, 'tees': 30, 'tris': 30, 'chaalees': 40, 'chalis': 40,
-    'pachaas': 50, 'pachas': 50, 'saath': 60, 'sattar': 70, 'assi': 80,
-    'navve': 90, 'sau': 100, 'so': 100, 'ek sau': 100, 'do sau': 200, 'teen sau': 300,
-    'char sau': 400, 'paanch sau': 500,
-    'hazaar': 1000, 'hazar': 1000, 'ek hazaar': 1000, 'do hazaar': 2000, 'teen hazaar': 3000,
-    'char hazaar': 4000, 'paanch hazaar': 5000, 'das hazaar': 10000
+  // ── Editable Mishearings Table ─────────────────────────────
+  // Common speech recognition mishearings mapped to intended keywords
+  const SPEECH_MISHEARINGS = [
+    // rupee/rupees/rupye/ruppe -> rupaye
+    { pattern: /\b(?:rupee|rupees|rupye|ruppe)\b/gi, replacement: 'rupaye' },
+    // dear/diya/dia/diye -> diye ONLY when directly after a number
+    { pattern: /(\b\d+(?:\.\d+)?)\s+(?:dear|diya|dia|diye)\b/gi, replacement: '$1 diye' }
+  ];
+
+  // ── Devanagari Keywords Transliteration ───────────────────
+  // Limited list of common Devanagari keywords mapped to Roman transliteration
+  const DEVANAGARI_KEYWORDS = [
+    [/\u0928\u0947/g, 'ne'],                                               // ने -> ne
+    [/\u0930\u0941\u092A\u092F\u0947|\u0930\u0941\u092A\u090F/g, 'rupaye'], // रुपये/रुपए -> rupaye
+    [/\u0926\u093F\u090F|\u0926\u093F\u092F\u0947/g, 'diye'],             // दिए/दिये -> diye
+    [/\u0926\u093F\u092F\u093E/g, 'diya'],                                 // दिया -> diya
+    [/\u0932\u093F\u092F\u093E/g, 'liya'],                                 // लिया -> liya
+    [/\u0915\u093E/g, 'ka'],                                               // का -> ka
+    [/\u0915\u0948\u0936/g, 'cash'],                                       // कैश -> cash
+    [/\u0915\u093F\u0932\u094B/g, 'kg'],                                   // किलो -> kg
+    [/\u0932\u0940\u091F\u0930/g, 'litre']                                 // लीटर -> litre
+  ];
+
+  // ── Indic Digits Map (Devanagari ०-९ & Gujarati ૦-૯ to 0-9) ─
+  const INDIC_DIGITS = {
+    // Devanagari digits
+    '\u0966': '0', '\u0967': '1', '\u0968': '2', '\u0969': '3', '\u096A': '4',
+    '\u096B': '5', '\u096C': '6', '\u096D': '7', '\u096E': '8', '\u096F': '9',
+    // Gujarati digits
+    '\u0AE6': '0', '\u0AE7': '1', '\u0AE8': '2', '\u0AE9': '3', '\u0AEA': '4',
+    '\u0AEB': '5', '\u0AEC': '6', '\u0AED': '7', '\u0AEE': '8', '\u0AEF': '9'
   };
+
+  // ── Base Number Words (1-99) & Multipliers Map ─────────────
+  const BASE_NUMBER_WORDS = {
+    // English 1-19
+    'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5,
+    'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10,
+    'eleven': 11, 'twelve': 12, 'thirteen': 13, 'fourteen': 14, 'fifteen': 15,
+    'sixteen': 16, 'seventeen': 17, 'eighteen': 18, 'nineteen': 19,
+    // English tens
+    'twenty': 20, 'thirty': 30, 'forty': 40, 'fifty': 50,
+    'sixty': 60, 'seventy': 70, 'eighty': 80, 'ninety': 90,
+
+    // Hindi / Hinglish 1-19
+    'ek': 1, 'do': 2, 'teen': 3, 'char': 4, 'paanch': 5, 'panch': 5,
+    'chhe': 6, 'che': 6, 'saat': 7, 'sat': 7, 'aath': 8, 'ath': 8, 'nau': 9, 'nav': 9,
+    'das': 10, 'gyarah': 11, 'barah': 12, 'terah': 13, 'chaudah': 14,
+    'pandrah': 15, 'pandra': 15, 'solah': 16, 'sola': 16,
+    'satrah': 17, 'satra': 17, 'atharah': 18, 'athara': 18, 'unnees': 19, 'unnis': 19,
+    // Hindi tens
+    'bees': 20, 'bis': 20, 'tees': 30, 'chaalees': 40, 'chalis': 40,
+    'pachaas': 50, 'pachas': 50, 'saath': 60, 'sath': 60,
+    'sattar': 70, 'assi': 80, 'navve': 90,
+
+    // Gujarati 1-19 & tens
+    'be': 2, 'tran': 3, 'agiyar': 11, 'bar': 12, 'ter': 13,
+    'chauda': 14, 'adhar': 18, 'ognis': 19, 'vees': 20, 'vis': 20,
+    'tris': 30, 'enshi': 80, 'nevu': 90,
+
+    // Hindi 21-99
+    'ikkee': 21, 'ikkees': 21, 'ikkis': 21, 'baees': 22, 'bais': 22,
+    'teees': 23, 'teis': 23, 'chaubees': 24, 'chaubis': 24,
+    'pachchees': 25, 'pachees': 25, 'pachis': 25, 'chhabbees': 26, 'chabbis': 26,
+    'sattaees': 27, 'sattais': 27, 'atthaees': 28, 'atthais': 28, 'untees': 29, 'untis': 29,
+    'iktees': 31, 'battis': 32, 'tentees': 33, 'chauntees': 34,
+    'paintees': 35, 'chhatees': 36, 'saintees': 37, 'adhtees': 38, 'untaalees': 39,
+    'iktaalees': 41, 'bayaalees': 42, 'tentaalees': 43, 'chawalees': 44,
+    'paintaalees': 45, 'chhiyaalees': 46, 'saintaalees': 47, 'adhtaalees': 48, 'unchaas': 49,
+    'ikyaavan': 51, 'baavan': 52, 'tirepan': 53, 'chauvan': 54,
+    'pachpan': 55, 'chhappan': 56, 'sattaavan': 57, 'atthaavan': 58, 'unsath': 59,
+    'iksath': 61, 'baasath': 62, 'tirsath': 63, 'chaunsath': 64,
+    'painsath': 65, 'chhiyaasath': 66, 'sarsath': 67, 'adsath': 68, 'unhattar': 69,
+    'ikhattar': 71, 'bahattar': 72, 'tihattar': 73, 'chauhattar': 74,
+    'pachhattar': 75, 'chhihattar': 76, 'sat-hattar': 77, 'ath-hattar': 78, 'unasi': 79,
+    'ikyaasi': 81, 'bayaasi': 82, 'tiraasi': 83, 'chauraasi': 84,
+    'pachaasi': 85, 'chhiyaasi': 86, 'sattaasi': 87, 'atthaasi': 88, 'navaasi': 89,
+    'ikyaanve': 91, 'baanve': 92, 'tiraanve': 93, 'chauraanve': 94,
+    'pachaanve': 95, 'chhiyaanve': 96, 'sattaanve': 97, 'atthaanve': 98, 'ninyaanve': 99
+  };
+
+  const SPECIAL_NUMBER_PHRASES = {
+    // Dhai (2.5) compounds
+    'dhai sau': 250, 'dhay sau': 250, 'dhaee sau': 250,
+    'dhai hazaar': 2500, 'dhai hazar': 2500, 'dhai hajar': 2500,
+    // Dedh (1.5) compounds
+    'dedh sau': 150, 'derd sau': 150,
+    'dedh hazaar': 1500, 'dedh hazar': 1500, 'dedh hajar': 1500,
+    // Fractional roots
+    'dhai': 2.5, 'dedh': 1.5, 'sawa': 1.25, 'aadha': 0.5, 'adho': 0.5,
+    // Multipliers standalone
+    'sau': 100, 'so': 100, 'sho': 100, 'hundred': 100,
+    'hazaar': 1000, 'hazar': 1000, 'hajar': 1000, 'thousand': 1000,
+    'lakh': 100000, 'lac': 100000
+  };
+
+  const MULTIPLIERS = {
+    'sau': 100, 'so': 100, 'sho': 100, 'hundred': 100,
+    'hazaar': 1000, 'hazar': 1000, 'hajar': 1000, 'thousand': 1000,
+    'lakh': 100000, 'lac': 100000
+  };
+
+  // Pre-generate all compound phrases sorted longest first
+  const ALL_COMPOUND_PHRASES = [];
+  for (const [p, val] of Object.entries(SPECIAL_NUMBER_PHRASES)) {
+    ALL_COMPOUND_PHRASES.push({ phrase: p, val });
+  }
+  for (const [word, num] of Object.entries(BASE_NUMBER_WORDS)) {
+    for (const [multWord, multVal] of Object.entries(MULTIPLIERS)) {
+      ALL_COMPOUND_PHRASES.push({
+        phrase: `${word} ${multWord}`,
+        val: num * multVal
+      });
+    }
+  }
+  for (const [word, num] of Object.entries(BASE_NUMBER_WORDS)) {
+    ALL_COMPOUND_PHRASES.push({ phrase: word, val: num });
+  }
+  ALL_COMPOUND_PHRASES.sort((a, b) => b.phrase.length - a.phrase.length);
+
+  // Backward compatibility object for legacy references
+  const WORD_NUMBERS = BASE_NUMBER_WORDS;
 
   // ── Measurement units ─────────────────────────────────────
   const UNITS_LIST = [
@@ -139,21 +252,193 @@ const VoiceAI = (() => {
     } catch (_) {}
   }
 
+  // ── Speech Language Configuration ─────────────────────────
+  function getSpeechLang() {
+    if (typeof localStorage !== 'undefined') {
+      const saved = localStorage.getItem('ravo_speech_lang');
+      if (saved) return saved;
+    }
+    const currentAppLang = (typeof Auth !== 'undefined' && Auth.getLang()) || 'en';
+    return LANG_MAP[currentAppLang] || 'en-IN';
+  }
+
+  function setSpeechLang(lang) {
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem('ravo_speech_lang', lang);
+      } catch (_) {}
+    }
+  }
+
+  // ── Transcript Normalization (Used ONLY for entity extractors) ──
+  function _normalizeTranscript(text) {
+    if (!text || typeof text !== 'string') return '';
+    let norm = text;
+
+    // 1. Convert Devanagari and Gujarati digits to 0-9
+    norm = norm.replace(/[\u0966-\u096F\u0AE6-\u0AEF]/g, ch => INDIC_DIGITS[ch] || ch);
+
+    // 2. Map mishearings via table
+    for (const item of SPEECH_MISHEARINGS) {
+      norm = norm.replace(item.pattern, item.replacement);
+    }
+
+    // 3. Map Devanagari keywords to Roman (limited list)
+    for (const [re, repl] of DEVANAGARI_KEYWORDS) {
+      norm = norm.replace(re, repl);
+    }
+
+    return norm.replace(/\s+/g, ' ').trim();
+  }
+
+  // ── Levenshtein Distance & Fuzzy Entity Matcher ───────────
+  function _levenshtein(a, b) {
+    const al = a.length, bl = b.length;
+    if (al === 0) return bl;
+    if (bl === 0) return al;
+    const matrix = [];
+    for (let i = 0; i <= al; i++) matrix[i] = [i];
+    for (let j = 0; j <= bl; j++) matrix[0][j] = j;
+
+    for (let i = 1; i <= al; i++) {
+      for (let j = 1; j <= bl; j++) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        matrix[i][j] = Math.min(
+          matrix[i - 1][j] + 1,
+          matrix[i][j - 1] + 1,
+          matrix[i - 1][j - 1] + cost
+        );
+      }
+    }
+    return matrix[al][bl];
+  }
+
+  function _fuzzyMatch(query, items, getName) {
+    if (!query || typeof query !== 'string' || !items || !Array.isArray(items) || items.length === 0) {
+      return { match: null, score: 0, candidates: [] };
+    }
+
+    const q = query.toLowerCase().trim();
+    if (!q) return { match: null, score: 0, candidates: [] };
+
+    const qWords = q.split(/\s+/).filter(Boolean);
+    const nameFn = typeof getName === 'function' ? getName : (it => (it && typeof it === 'object' ? it.name : String(it)));
+
+    const scored = [];
+
+    for (const item of items) {
+      const rawName = nameFn(item);
+      if (!rawName) continue;
+      const target = String(rawName).toLowerCase().trim();
+      if (target === q) {
+        scored.push({ item, name: rawName, score: 1.0 });
+        continue;
+      }
+
+      const tWords = target.split(/\s+/).filter(Boolean);
+      const maxLen = Math.max(q.length, target.length);
+      const levDist = _levenshtein(q, target);
+      const levSim = maxLen > 0 ? (1 - levDist / maxLen) : 0;
+
+      let shared = 0;
+      for (const qw of qWords) {
+        if (tWords.some(tw => tw === qw || tw.includes(qw) || qw.includes(tw))) {
+          shared++;
+        }
+      }
+      const overlap = (qWords.length + tWords.length > 0) ? (2 * shared) / (qWords.length + tWords.length) : 0;
+
+      let subScore = 0;
+      if (target.includes(q) || q.includes(target)) {
+        subScore = Math.min(q.length, target.length) / Math.max(q.length, target.length);
+      }
+
+      let wordContainBonus = 0;
+      if (qWords.length > 0 && qWords.every(qw => tWords.includes(qw))) {
+        wordContainBonus = 0.85;
+      }
+
+      const finalScore = Math.min(1.0, Math.max(
+        levSim,
+        0.4 * levSim + 0.6 * overlap,
+        subScore * 0.9,
+        wordContainBonus
+      ));
+
+      scored.push({ item, name: rawName, score: finalScore });
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+
+    const candidates = scored.slice(0, 3).map(s => s.name);
+    if (scored.length === 0) {
+      return { match: null, score: 0, candidates: [] };
+    }
+
+    const best = scored[0];
+    const second = scored[1];
+    const isUnique = !second || (best.score >= 0.8 && (best.score - second.score >= 0.05 || second.score < 0.8));
+
+    if (best.score >= 0.8 && isUnique) {
+      return { match: best.item, score: best.score, candidates };
+    }
+
+    return { match: null, score: best.score, candidates };
+  }
+
+  // Helper to score candidate alternative against database entities
+  function _scoreTranscriptAgainstData(text) {
+    if (!text || typeof AppData === 'undefined') return 0;
+    const lower = text.toLowerCase();
+    let score = 0;
+    if (AppData.customers && Array.isArray(AppData.customers)) {
+      for (const c of AppData.customers) {
+        if (c.name && lower.includes(c.name.toLowerCase())) score += 3;
+      }
+    }
+    if (AppData.inventory && Array.isArray(AppData.inventory)) {
+      for (const item of AppData.inventory) {
+        if (item.name && lower.includes(item.name.toLowerCase())) score += 3;
+        if (item.nameHi && lower.includes(item.nameHi.toLowerCase())) score += 3;
+        if (item.nameGu && lower.includes(item.nameGu.toLowerCase())) score += 3;
+      }
+    }
+    if (AppData.vendors && Array.isArray(AppData.vendors)) {
+      for (const v of AppData.vendors) {
+        if (v.name && lower.includes(v.name.toLowerCase())) score += 3;
+      }
+    }
+    return score;
+  }
+
   // ── Finalize recognized speech buffer & trigger entity extraction ──
   function _finalizeSpeech(mode, callback) {
     if (_silenceTimer) {
       clearTimeout(_silenceTimer);
       _silenceTimer = null;
     }
-    const finalText = (_accumulatedFinal || '').trim();
+    const rawText = (_accumulatedFinal || '').trim();
     _accumulatedFinal = '';
-    if (finalText) {
-      _showTranscriptBox('✅ Recognized: "' + finalText + '"', true);
-      const extracted = extractEntities(finalText, mode);
-      extracted._transcript = finalText;
+    if (rawText) {
+      _showTranscriptBox('✅ Recognized: "' + rawText + '"', true);
+      const normalizedText = _normalizeTranscript(rawText);
+      const extracted = extractEntities(normalizedText, mode);
+      extracted._transcript = rawText; // User recognized speech stays original
+      extracted._normalizedTranscript = normalizedText;
       extracted._simulated = false;
+      extracted._confidence = _lastConfidence;
+      extracted._lang = getSpeechLang();
+
+      // Low confidence notice
+      if (_lastConfidence > 0 && _lastConfidence < 0.6) {
+        if (!extracted._questions) extracted._questions = [];
+        if (!extracted._questions.includes('Low confidence, please check the values.')) {
+          extracted._questions.unshift('Low confidence, please check the values.');
+        }
+      }
+
       stop(false);
-      if (callback) callback(extracted, finalText, true);
+      if (callback) callback(extracted, rawText, true);
     } else {
       stop(false);
     }
@@ -164,11 +449,14 @@ const VoiceAI = (() => {
    * Start voice recognition with Web Speech API or friendly simulated fallback.
    * @param {'sale'|'stock'|'payment'|'feedback'} mode
    * @param {Function} callback — called with (extracted, transcript, isFinal)
+   * @param {string} [speechLang] — optional explicit speech language tag
    */
-  function start(mode, callback) {
+  function start(mode, callback, speechLang) {
     _activeMode = mode;
     _activeCallback = callback;
     _accumulatedFinal = '';
+    _lastAlternatives = [];
+    _lastConfidence = 1.0;
     if (_silenceTimer) {
       clearTimeout(_silenceTimer);
       _silenceTimer = null;
@@ -197,12 +485,11 @@ const VoiceAI = (() => {
       return;
     }
 
-    const currentAppLang = (typeof Auth !== 'undefined' && Auth.getLang()) || 'en';
-    const lang = LANG_MAP[currentAppLang] || 'en-IN';
+    const lang = speechLang || getSpeechLang();
     _recognition.lang = lang;
     _recognition.continuous = true;
     _recognition.interimResults = true;
-    _recognition.maxAlternatives = 3;
+    _recognition.maxAlternatives = 5;
 
     _recognition.onstart = () => {
       _isListening = true;
@@ -217,9 +504,46 @@ const VoiceAI = (() => {
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const result = event.results[i];
         if (result.isFinal) {
-          newFinalChunk += (newFinalChunk ? ' ' : '') + result[0].transcript.trim();
+          const alternativesList = [];
+          for (let a = 0; a < result.length; a++) {
+            alternativesList.push({
+              transcript: result[a].transcript ? result[a].transcript.trim() : '',
+              confidence: (typeof result[a].confidence === 'number') ? result[a].confidence : 0
+            });
+          }
+
+          // Evaluate alternatives against database entities (customers, inventory, vendors)
+          let bestAlt = alternativesList[0] || { transcript: '', confidence: 1.0 };
+          let bestScore = _scoreTranscriptAgainstData(bestAlt.transcript);
+
+          for (let a = 1; a < alternativesList.length; a++) {
+            const alt = alternativesList[a];
+            const sc = _scoreTranscriptAgainstData(alt.transcript);
+            if (sc > bestScore) {
+              bestScore = sc;
+              bestAlt = alt;
+            }
+          }
+
+          if (bestAlt && typeof bestAlt.confidence === 'number' && bestAlt.confidence > 0) {
+            _lastConfidence = bestAlt.confidence;
+          }
+          _lastAlternatives = alternativesList;
+
+          if (VOICE_DEBUG && typeof console !== 'undefined' && console.table) {
+            const tableRows = alternativesList.map(alt => ({
+              'Raw Alternative': alt.transcript,
+              'Confidence': (typeof alt.confidence === 'number' ? alt.confidence.toFixed(2) : 'N/A'),
+              'Chosen': alt === bestAlt,
+              'Normalized': _normalizeTranscript(alt.transcript)
+            }));
+            console.table(tableRows);
+          }
+
+          const chosenChunk = (bestAlt && bestAlt.transcript) ? bestAlt.transcript : (result[0] ? result[0].transcript.trim() : '');
+          newFinalChunk += (newFinalChunk ? ' ' : '') + chosenChunk;
         } else {
-          interimText += result[0].transcript;
+          interimText += result[0] ? result[0].transcript : '';
         }
       }
 
@@ -338,24 +662,50 @@ const VoiceAI = (() => {
 
   // ── Number & Quantity Parsing ─────────────────────────────
   function _findNumbers(text) {
+    if (!text || typeof text !== 'string') return [];
     const results = [];
-    const digitRe = /(?:₹\s*)?(\d+(?:\.\d+)?)/g;
-    let m;
-    while ((m = digitRe.exec(text)) !== null) {
-      const val = parseFloat(m[1]);
-      if (!isNaN(val)) results.push({ value: val, index: m.index, raw: m[0] });
+
+    // 1. Plain digits and digits with multipliers (e.g. "500", "₹1200", "5 sau", "2 hazaar", "1 lakh")
+    const digitCompoundRe = /(?:₹\s*)?(\d+(?:\.\d+)?)(?:\s*(sau|so|sho|hundred|hazaar|hazar|hajar|thousand|lakh|lac))?\b/gi;
+    let dm;
+    while ((dm = digitCompoundRe.exec(text)) !== null) {
+      let val = parseFloat(dm[1]);
+      if (dm[2]) {
+        const mult = MULTIPLIERS[dm[2].toLowerCase()] || 1;
+        val = val * mult;
+      }
+      if (!isNaN(val)) {
+        results.push({ value: val, index: dm.index, raw: dm[0] });
+      }
     }
-    for (const [word, val] of Object.entries(WORD_NUMBERS)) {
-      const idx = text.toLowerCase().indexOf(word);
-      if (idx !== -1) {
-        const alreadyCovered = results.some(r => idx >= r.index && idx < r.index + r.raw.length);
-        if (!alreadyCovered) {
-          results.push({ value: val, index: idx, raw: word });
+
+    // 2. Word numbers & compound phrases (e.g. "paanch sau", "do hazaar", "dhai sau", "ek lakh", "pachaas")
+    // Matched with \b word boundaries so "dozen" never matches "do", and sorted longest phrase first
+    for (const item of ALL_COMPOUND_PHRASES) {
+      const escaped = item.phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp('\\b' + escaped + '\\b', 'gi');
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        const idx = m.index;
+        const raw = m[0];
+        const isCovered = results.some(r => {
+          const rStart = r.index;
+          const rEnd = r.index + r.raw.length;
+          const mStart = idx;
+          const mEnd = idx + raw.length;
+          return (mStart < rEnd && mEnd > rStart);
+        });
+
+        if (!isCovered) {
+          results.push({ value: item.val, index: idx, raw });
         }
       }
     }
+
     return results.sort((a, b) => a.index - b.index);
   }
+
+
 
   /**
    * Word-boundary unit detection so words like "liya" do not match unit 'l'!
@@ -447,6 +797,39 @@ const VoiceAI = (() => {
     return null;
   }
 
+  // ── Payment Mode Detection Helper ────────────────────────
+  function _detectPaymentMode(text) {
+    if (!text || typeof text !== 'string') return '';
+    const lower = text.toLowerCase().trim();
+
+    // upi: upi, gpay, google pay, phonepe, paytm, bhim
+    if (/\b(?:upi|gpay|google\s+pay|phonepe|paytm|bhim)\b/i.test(lower)) {
+      return 'upi';
+    }
+    // bank: bank, online, neft, rtgs, imps, transfer
+    if (/\b(?:bank|online|neft|rtgs|imps|transfer)\b/i.test(lower)) {
+      return 'bank';
+    }
+    // cheque: cheque, check
+    if (/\b(?:cheque|check)\b/i.test(lower)) {
+      return 'cheque';
+    }
+    // credit: udhari, udhar, credit, baaki, baki, later, pay later, unpaid
+    if (/\b(?:udhari|udhar|credit|baaki|baki|pay\s+later|later|unpaid)\b/i.test(lower)) {
+      return 'credit';
+    }
+    // cash: cash, nakad, nagad, rokda, rokad
+    if (/\b(?:cash|nakad|nagad|rokda|rokad)\b/i.test(lower)) {
+      return 'cash';
+    }
+    // other: other, anya, bijo
+    if (/\b(?:other|anya|bijo)\b/i.test(lower)) {
+      return 'other';
+    }
+
+    return '';
+  }
+
   // ── Sale Entity Extraction ────────────────────────────────
   function _extractSale(text) {
     const result = {
@@ -458,6 +841,7 @@ const VoiceAI = (() => {
       total: 0,
       paid: 0,
       outstanding: 0,
+      paymentMode: '',
       _questions: []
     };
 
@@ -534,7 +918,7 @@ const VoiceAI = (() => {
       if (cleaned && cleaned.length > 1) result.product = cleaned;
     }
 
-    // Try inventory match
+    // Try direct inventory match
     const matched = _matchProduct(text);
     if (matched) {
       result.product = matched.name;
@@ -551,6 +935,42 @@ const VoiceAI = (() => {
     // Fallback product cleanup
     if (!result.product) {
       result.product = 'General Store Item';
+    }
+
+    // Resolve customer against AppData.customers using fuzzy match
+    if (result.customer && result.customer !== 'Walk-in Customer' && typeof AppData !== 'undefined' && AppData.customers) {
+      const fzCust = _fuzzyMatch(result.customer, AppData.customers, c => c.name);
+      if (fzCust.match) {
+        result.customer = fzCust.match.name;
+      } else {
+        const closest = (fzCust.candidates || []).filter(c => c.toLowerCase() !== result.customer.toLowerCase());
+        const note = closest.length > 0
+          ? `Customer '${result.customer}' not found. Closest: ${closest.join(', ')}.`
+          : `Customer '${result.customer}' not found.`;
+        result._questions.push(note);
+      }
+    }
+
+    // Resolve product against AppData.inventory using fuzzy match
+    if (result.product && result.product !== 'General Store Item' && typeof AppData !== 'undefined' && AppData.inventory) {
+      const fzProd = _fuzzyMatch(result.product, AppData.inventory, i => i.name);
+      if (fzProd.match) {
+        result.product = fzProd.match.name;
+        result.productId = fzProd.match.id;
+        const invItem = fzProd.match;
+        if (invItem && !unitMatch) {
+          result.unit = invItem.unit;
+        }
+        if (result.total === 0 && invItem) {
+          result.total = (invItem.sellPrice || 0) * (result.qty || 1);
+        }
+      } else {
+        const closest = (fzProd.candidates || []).filter(p => p.toLowerCase() !== result.product.toLowerCase());
+        const note = closest.length > 0
+          ? `Product '${result.product}' not found. Closest: ${closest.join(', ')}.`
+          : `Product '${result.product}' not found.`;
+        result._questions.push(note);
+      }
     }
 
     // If total still 0 and paid was given as only amount
@@ -572,6 +992,12 @@ const VoiceAI = (() => {
 
     // Calculate outstanding
     result.outstanding = Math.max(0, result.total - result.paid);
+
+    // Payment mode detection
+    result.paymentMode = _detectPaymentMode(text);
+    if (!result.paymentMode) {
+      result._questions.push('Payment method not mentioned, please select.');
+    }
 
     // 6. Clarification questions if unclear
     if (result.total === 0) {
@@ -647,6 +1073,36 @@ const VoiceAI = (() => {
       result._questions.push('Please confirm which inventory item this incoming stock belongs to.');
     }
 
+    // Fuzzy resolve product against AppData.inventory
+    if (result.product && typeof AppData !== 'undefined' && AppData.inventory) {
+      const fzProd = _fuzzyMatch(result.product, AppData.inventory, i => i.name);
+      if (fzProd.match) {
+        result.product = fzProd.match.name;
+        result.productId = fzProd.match.id;
+        if (!unitMatch) result.unit = fzProd.match.unit;
+      } else {
+        const closest = (fzProd.candidates || []).filter(p => p.toLowerCase() !== result.product.toLowerCase());
+        const note = closest.length > 0
+          ? `Product '${result.product}' not found. Closest: ${closest.join(', ')}.`
+          : `Product '${result.product}' not found.`;
+        result._questions.push(note);
+      }
+    }
+
+    // Fuzzy resolve vendor against AppData.vendors
+    if (result.vendor && result.vendor !== 'General Supplier' && typeof AppData !== 'undefined' && AppData.vendors) {
+      const fzVend = _fuzzyMatch(result.vendor, AppData.vendors, v => v.name);
+      if (fzVend.match) {
+        result.vendor = fzVend.match.name;
+      } else {
+        const closest = (fzVend.candidates || []).filter(v => v.toLowerCase() !== result.vendor.toLowerCase());
+        const note = closest.length > 0
+          ? `Vendor '${result.vendor}' not found. Closest: ${closest.join(', ')}.`
+          : `Vendor '${result.vendor}' not found.`;
+        result._questions.push(note);
+      }
+    }
+
     return result;
   }
 
@@ -681,6 +1137,20 @@ const VoiceAI = (() => {
     if (!result.customer) result._questions.push('Please verify customer name.');
     if (result.paid === 0) result._questions.push('Payment amount was not detected. Enter amount.');
 
+    // Fuzzy resolve customer against AppData.customers
+    if (result.customer && typeof AppData !== 'undefined' && AppData.customers) {
+      const fzCust = _fuzzyMatch(result.customer, AppData.customers, c => c.name);
+      if (fzCust.match) {
+        result.customer = fzCust.match.name;
+      } else {
+        const closest = (fzCust.candidates || []).filter(c => c.toLowerCase() !== result.customer.toLowerCase());
+        const note = closest.length > 0
+          ? `Customer '${result.customer}' not found. Closest: ${closest.join(', ')}.`
+          : `Customer '${result.customer}' not found.`;
+        result._questions.push(note);
+      }
+    }
+
     return result;
   }
 
@@ -708,7 +1178,508 @@ const VoiceAI = (() => {
       result.productId = matched.id;
     }
 
+    // Fuzzy resolve customer and product against AppData
+    if (result.customer && result.customer !== 'Customer' && typeof AppData !== 'undefined' && AppData.customers) {
+      const fzCust = _fuzzyMatch(result.customer, AppData.customers, c => c.name);
+      if (fzCust.match) {
+        result.customer = fzCust.match.name;
+      }
+    }
+
+    if (result.product && result.product !== 'General' && typeof AppData !== 'undefined' && AppData.inventory) {
+      const fzProd = _fuzzyMatch(result.product, AppData.inventory, i => i.name);
+      if (fzProd.match) {
+        result.product = fzProd.match.name;
+        result.productId = fzProd.match.id;
+      }
+    }
+
     return result;
+  }
+
+  // ── Unified Spoken Changes Engine ────────────────────────
+  /**
+   * Parse spoken changes and apply them to fields in a panel.
+   * Shared by Confirmation Panels (sale, payment, stock, feedback),
+   * Customer Feedback Modal, and Product Modal.
+   * @param {'sale'|'payment'|'stock'|'feedback'|'feedbackModal'|'productModal'} panelType
+   * @param {string} rawText
+   * @returns {{ success: boolean, updated: string[], skipped: string[], message?: string }}
+   */
+  function _applySpokenChanges(panelType, rawText) {
+    if (!rawText || !rawText.trim()) {
+      return {
+        success: false,
+        updated: [],
+        skipped: [],
+        message: 'No speech recognized. Say the field name, e.g. "total 600".'
+      };
+    }
+
+    const normalized = (typeof _normalizeTranscript === 'function')
+      ? _normalizeTranscript(rawText)
+      : rawText;
+
+    // Split into fragments by commas, "and", "aur", "ane", semicolons, newlines
+    const rawFragments = normalized.split(/[,;\n]+|\b(?:and|aur|ane)\b/i);
+    const fragments = rawFragments.map(f => f.trim()).filter(Boolean);
+
+    if (fragments.length === 0) {
+      return {
+        success: false,
+        updated: [],
+        skipped: [],
+        message: 'No fragments found. Say the field name, e.g. "total 600".'
+      };
+    }
+
+    let container = null;
+    if (panelType === 'productModal') {
+      container = document.getElementById('productModal');
+    } else if (panelType === 'feedbackModal') {
+      container = document.getElementById('feedbackModal');
+    } else {
+      container = document.getElementById('voice-confirm-card') || document;
+    }
+
+    if (!container) {
+      return { success: false, updated: [], skipped: fragments, message: 'Panel container not found.' };
+    }
+
+    const updated = [];
+    const skipped = [];
+
+    function highlightEl(el) {
+      if (!el) return;
+      el.style.transition = 'background-color 0.25s ease';
+      el.style.backgroundColor = '#EDE9FB';
+      setTimeout(() => {
+        el.style.backgroundColor = '';
+      }, 2000);
+    }
+
+    fragments.forEach(fragment => {
+      let matchedInFrag = false;
+      const fragLower = fragment.toLowerCase();
+
+      // Check bare payment mode (e.g. "UPI", "cash", "credit") in sale or payment panel
+      if (panelType === 'sale' || panelType === 'payment') {
+        const bareMode = _detectPaymentMode(fragment);
+        if (bareMode && (/\b(?:cash|upi|gpay|phonepe|paytm|bhim|bank|online|neft|cheque|check|udhari|udhar|credit|baaki)\b/i.test(fragLower))) {
+          const targetEl = (panelType === 'sale') ? container.querySelector('#vc-paymode') : container.querySelector('#vc-mode');
+          if (targetEl) {
+            targetEl.value = bareMode;
+            highlightEl(targetEl);
+            const modeLabels = { cash: 'Cash', upi: 'UPI', bank: 'Bank Transfer', cheque: 'Cheque', credit: 'Credit (Udhari)', other: 'Other' };
+            updated.push(`Payment Method ${modeLabels[bareMode] || bareMode}`);
+            matchedInFrag = true;
+
+            if (panelType === 'sale' && bareMode === 'credit') {
+              const paidEl = container.querySelector('#vc-paid');
+              if (paidEl) {
+                paidEl.value = '0';
+                highlightEl(paidEl);
+              }
+            }
+            return;
+          }
+        }
+      }
+
+      // 1. Comment / Remark: comment, remark
+      const commentMatch = fragment.match(/\b(?:comment|remark)\b(?:\s*(?:is|ko|ka|ki|=|:))?\s*(.+)$/i);
+      if (commentMatch && commentMatch[1] && commentMatch[1].trim()) {
+        const valStr = commentMatch[1].trim();
+        const targetId = (panelType === 'feedbackModal') ? '#fbComment' : '#vc-comment';
+        const el = container.querySelector(targetId);
+        if (el) {
+          const cur = el.value.trim();
+          el.value = cur ? cur + ' ' + valStr : valStr;
+          highlightEl(el);
+          updated.push(`Comment "${valStr}"`);
+          matchedInFrag = true;
+          return;
+        }
+      }
+
+      // 2. Customer: customer, naam, name, grahak
+      const custMatch = fragment.match(/\b(?:customer|naam|name|grahak)\b(?:\s*(?:is|ko|ka|ki|=|:))?\s*(.+)$/i);
+      if (custMatch && custMatch[1] && custMatch[1].trim() && panelType !== 'productModal') {
+        const valStr = custMatch[1].trim();
+        const customers = (typeof AppData !== 'undefined' && AppData.customers) || [];
+        let matchedCust = null;
+        if (typeof _fuzzyMatch === 'function') {
+          const fz = _fuzzyMatch(valStr, customers, c => c.name);
+          if (fz && fz.match) {
+            matchedCust = fz.match;
+          }
+        }
+        if (!matchedCust) {
+          const lower = valStr.toLowerCase();
+          matchedCust = customers.find(c => c.name.toLowerCase().includes(lower) || lower.includes(c.name.toLowerCase()));
+        }
+
+        if (panelType === 'feedbackModal') {
+          const el = container.querySelector('#fbCustId');
+          if (el && matchedCust) {
+            el.value = matchedCust.id;
+            highlightEl(el);
+            updated.push(`Customer ${matchedCust.name}`);
+            matchedInFrag = true;
+          }
+        } else {
+          const el = container.querySelector('#vc-customer');
+          if (el) {
+            const finalName = matchedCust ? matchedCust.name : valStr;
+            el.value = finalName;
+            highlightEl(el);
+            updated.push(`Customer ${finalName}`);
+            matchedInFrag = true;
+          }
+        }
+        if (matchedInFrag) return;
+      }
+
+      // In product modal: name / naam
+      if (panelType === 'productModal') {
+        const nameMatch = fragment.match(/\b(?:name|naam|product|item)\b(?:\s*(?:is|ko|ka|ki|=|:))?\s*(.+)$/i);
+        if (nameMatch && nameMatch[1] && nameMatch[1].trim()) {
+          const valStr = nameMatch[1].trim();
+          const titleCase = valStr.split(/\s+/).map(w => w ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : '').join(' ');
+          const el = container.querySelector('#prodName');
+          if (el) {
+            el.value = titleCase;
+            highlightEl(el);
+            updated.push(`Name ${titleCase}`);
+            matchedInFrag = true;
+            return;
+          }
+        }
+      }
+
+      // 2. Product: product, maal, item, saman (for panels other than productModal)
+      if (panelType !== 'productModal') {
+        const prodMatch = fragment.match(/\b(?:product|maal|item|saman)\b(?:\s*(?:is|ko|ka|ki|=|:))?\s*(.+)$/i);
+        if (prodMatch && prodMatch[1] && prodMatch[1].trim()) {
+          const valStr = prodMatch[1].trim();
+          const matchedProd = (typeof _matchProduct === 'function') ? _matchProduct(valStr) : null;
+
+          if (panelType === 'feedbackModal') {
+            const el = container.querySelector('#fbProduct');
+            if (el) {
+              const finalProdName = matchedProd ? matchedProd.name : valStr;
+              el.value = finalProdName;
+              highlightEl(el);
+              updated.push(`Product ${finalProdName}`);
+              matchedInFrag = true;
+              return;
+            }
+          } else {
+            const el = container.querySelector('#vc-product');
+            if (el) {
+              if (el.tagName === 'SELECT') {
+                if (matchedProd && matchedProd.id) {
+                  el.value = matchedProd.id;
+                  highlightEl(el);
+                  updated.push(`Product ${matchedProd.name}`);
+                  matchedInFrag = true;
+                  return;
+                } else {
+                  for (let opt of el.options) {
+                    if (opt.text.toLowerCase().includes(valStr.toLowerCase()) || valStr.toLowerCase().includes(opt.text.toLowerCase())) {
+                      el.value = opt.value;
+                      highlightEl(el);
+                      updated.push(`Product ${opt.text}`);
+                      matchedInFrag = true;
+                      return;
+                    }
+                  }
+                }
+              } else {
+                const finalProdName = matchedProd ? matchedProd.name : valStr;
+                el.value = finalProdName;
+                highlightEl(el);
+                updated.push(`Product ${finalProdName}`);
+                matchedInFrag = true;
+                return;
+              }
+            }
+          }
+        }
+      }
+
+      // 3. Quantity: quantity, qty, matra
+      const qtyMatch = fragment.match(/\b(?:quantity|qty|matra)\b(?:\s*(?:is|ko|ka|ki|=|:))?\s*(.+)$/i);
+      if (qtyMatch && qtyMatch[1]) {
+        const valStr = qtyMatch[1];
+        const nums = _findNumbers(valStr);
+        if (nums.length > 0) {
+          const qtyVal = nums[0].value;
+          const targetId = (panelType === 'productModal') ? '#prodQty' : '#vc-qty';
+          const el = container.querySelector(targetId);
+          if (el) {
+            el.value = qtyVal;
+            highlightEl(el);
+            updated.push(`Quantity ${qtyVal}`);
+            matchedInFrag = true;
+          }
+          const u = _findUnit(valStr);
+          if (u) {
+            const unitId = (panelType === 'productModal') ? '#prodUnit' : '#vc-unit';
+            const unitEl = container.querySelector(unitId);
+            if (unitEl) {
+              unitEl.value = u.normalised;
+              highlightEl(unitEl);
+              updated.push(`Unit ${u.normalised}`);
+            }
+          }
+          if (matchedInFrag) return;
+        }
+      }
+
+      // 4. Unit: unit
+      const unitMatch = fragment.match(/\b(?:unit)\b(?:\s*(?:is|ko|ka|ki|=|:))?\s*(.+)$/i);
+      if (unitMatch && unitMatch[1]) {
+        const u = _findUnit(unitMatch[1]);
+        if (u) {
+          const targetId = (panelType === 'productModal') ? '#prodUnit' : '#vc-unit';
+          const el = container.querySelector(targetId);
+          if (el) {
+            el.value = u.normalised;
+            highlightEl(el);
+            updated.push(`Unit ${u.normalised}`);
+            matchedInFrag = true;
+            return;
+          }
+        }
+      }
+
+      // 5. Total / Kul / Bill: total, kul, bill
+      const totalMatch = fragment.match(/\b(?:total|kul|bill)\b(?:\s*(?:is|ko|ka|ki|=|:))?\s*(.+)$/i);
+      if (totalMatch && totalMatch[1]) {
+        const nums = _findNumbers(totalMatch[1]);
+        if (nums.length > 0) {
+          const val = nums[0].value;
+          const targetId = (panelType === 'payment') ? '#vc-paid' : '#vc-total';
+          const el = container.querySelector(targetId);
+          if (el) {
+            el.value = val;
+            highlightEl(el);
+            updated.push(`Total ₹${val}`);
+            matchedInFrag = true;
+            return;
+          }
+        }
+      }
+
+      // 6. Paid / Received / Diye / Jama: paid, received, diye, jama
+      const paidMatch = fragment.match(/\b(?:paid|received|diye|jama)\b(?:\s*(?:is|ko|ka|ki|=|:))?\s*(.+)$/i);
+      if (paidMatch && paidMatch[1]) {
+        const nums = _findNumbers(paidMatch[1]);
+        if (nums.length > 0) {
+          const val = nums[0].value;
+          const el = container.querySelector('#vc-paid');
+          if (el) {
+            el.value = val;
+            highlightEl(el);
+            updated.push(`Paid ₹${val}`);
+            matchedInFrag = true;
+            return;
+          }
+        }
+      }
+
+      // 7. Method / Payment / Mode: method, payment, mode
+      const methodMatch = fragment.match(/\b(?:method|payment|mode)\b(?:\s*(?:is|ko|ka|ki|=|:))?\s*(.+)$/i);
+      if (methodMatch && methodMatch[1]) {
+        const detectedMode = _detectPaymentMode(methodMatch[1]);
+        if (detectedMode) {
+          const targetEl = (panelType === 'payment') ? container.querySelector('#vc-mode') : container.querySelector('#vc-paymode');
+          if (targetEl) {
+            targetEl.value = detectedMode;
+            highlightEl(targetEl);
+            const modeLabels = { cash: 'Cash', upi: 'UPI', bank: 'Bank Transfer', cheque: 'Cheque', credit: 'Credit (Udhari)', other: 'Other' };
+            updated.push(`Payment Method ${modeLabels[detectedMode] || detectedMode}`);
+            matchedInFrag = true;
+            if (panelType === 'sale' && detectedMode === 'credit') {
+              const paidEl = container.querySelector('#vc-paid');
+              if (paidEl) {
+                paidEl.value = '0';
+                highlightEl(paidEl);
+              }
+            }
+            return;
+          }
+        }
+      }
+
+      // 8. Vendor / Supplier: vendor, supplier
+      const vendorMatch = fragment.match(/\b(?:vendor|supplier)\b(?:\s*(?:is|ko|ka|ki|=|:))?\s*(.+)$/i);
+      if (vendorMatch && vendorMatch[1]) {
+        const valStr = vendorMatch[1].trim();
+        const vendors = (typeof AppData !== 'undefined' && AppData.vendors) || [];
+        const vLower = valStr.toLowerCase();
+        const vMatch = vendors.find(v => v.name.toLowerCase().includes(vLower) || vLower.includes(v.name.toLowerCase()));
+        if (panelType === 'productModal') {
+          const el = container.querySelector('#prodVendor');
+          if (el && vMatch) {
+            el.value = vMatch.id;
+            highlightEl(el);
+            updated.push(`Vendor ${vMatch.name}`);
+            matchedInFrag = true;
+            return;
+          }
+        } else {
+          const el = container.querySelector('#vc-vendor');
+          if (el) {
+            const vName = vMatch ? vMatch.name : valStr;
+            el.value = vName;
+            highlightEl(el);
+            updated.push(`Vendor ${vName}`);
+            matchedInFrag = true;
+            return;
+          }
+        }
+      }
+
+      // 9. Rating / Stars: rating, stars, star
+      const ratingMatch = fragment.match(/\b(?:rating|stars?)\b(?:\s*(?:is|ko|ka|ki|=|:))?\s*(.+)$/i);
+      if (ratingMatch && ratingMatch[1]) {
+        const nums = _findNumbers(ratingMatch[1]);
+        if (nums.length > 0) {
+          const rVal = Math.round(nums[0].value);
+          if (rVal >= 1 && rVal <= 5) {
+            if (panelType === 'feedbackModal') {
+              const el = container.querySelector('#fbRating');
+              if (el) el.value = rVal;
+              if (typeof window._setStar === 'function') {
+                window._setStar(rVal);
+              } else if (typeof OwnerDash !== 'undefined' && OwnerDash._setStar) {
+                OwnerDash._setStar(rVal);
+              }
+              const picker = container.querySelector('#starPicker');
+              if (picker) highlightEl(picker);
+              updated.push(`Rating ${rVal} Star${rVal > 1 ? 's' : ''}`);
+              matchedInFrag = true;
+              return;
+            } else {
+              const el = container.querySelector('#vc-rating');
+              if (el) {
+                el.value = rVal;
+                highlightEl(el);
+                updated.push(`Rating ${rVal} Star${rVal > 1 ? 's' : ''}`);
+                matchedInFrag = true;
+                return;
+              }
+            }
+          }
+        }
+      }
+
+
+      // 11. Product Modal Specific:
+      if (panelType === 'productModal') {
+        // Buy price: buy / purchase / cost
+        const buyMatch = fragment.match(/\b(?:buy|purchase|cost)\b(?:\s*(?:price|rate|is|=|:))?\s*(.+)$/i);
+        if (buyMatch && buyMatch[1]) {
+          const nums = _findNumbers(buyMatch[1]);
+          if (nums.length > 0) {
+            const val = nums[0].value;
+            const el = container.querySelector('#prodBuyPrice');
+            if (el) {
+              el.value = val;
+              highlightEl(el);
+              updated.push(`Buy Price ₹${val}`);
+              matchedInFrag = true;
+              return;
+            }
+          }
+        }
+
+        // Sell price: sell / selling / price
+        const sellMatch = fragment.match(/\b(?:sell|selling|price)\b(?:\s*(?:rate|is|=|:))?\s*(.+)$/i);
+        if (sellMatch && sellMatch[1]) {
+          const nums = _findNumbers(sellMatch[1]);
+          if (nums.length > 0) {
+            const val = nums[0].value;
+            const el = container.querySelector('#prodSellPrice');
+            if (el) {
+              el.value = val;
+              highlightEl(el);
+              updated.push(`Selling Price ₹${val}`);
+              matchedInFrag = true;
+              return;
+            }
+          }
+        }
+
+        // Min stock: min / minimum / alert
+        const minMatch = fragment.match(/\b(?:min|minimum|alert)\b(?:\s*(?:stock|is|=|:))?\s*(.+)$/i);
+        if (minMatch && minMatch[1]) {
+          const nums = _findNumbers(minMatch[1]);
+          if (nums.length > 0) {
+            const val = nums[0].value;
+            const el = container.querySelector('#prodMinStock');
+            if (el) {
+              el.value = val;
+              highlightEl(el);
+              updated.push(`Min Stock ${val}`);
+              matchedInFrag = true;
+              return;
+            }
+          }
+        }
+
+        // Category: category
+        const catMatch = fragment.match(/\b(?:category)\b(?:\s*(?:is|=|:))?\s*(.+)$/i);
+        if (catMatch && catMatch[1]) {
+          const lower = catMatch[1].toLowerCase();
+          let cat = null;
+          if (/\b(?:atta|flour|rice|chawal|poha|besan|grain)\b/i.test(lower)) cat = 'grain';
+          else if (/\b(?:dal|pulses)\b/i.test(lower)) cat = 'dal';
+          else if (/\b(?:tel|oil)\b/i.test(lower)) cat = 'oil';
+          else if (/\b(?:masala|mirchi|haldi|spices)\b/i.test(lower)) cat = 'spices';
+          else if (/\b(?:doodh|ghee|dairy|paneer)\b/i.test(lower)) cat = 'dairy';
+          else if (/\b(?:sugar|namak|salt|grocery)\b/i.test(lower)) cat = 'grocery';
+          else if (/\b(?:mithai|ladoo|sweets)\b/i.test(lower)) cat = 'mithai';
+          else if (/\b(?:other)\b/i.test(lower)) cat = 'other';
+
+          if (cat) {
+            const el = container.querySelector('#prodCategory');
+            if (el) {
+              el.value = cat;
+              highlightEl(el);
+              const optText = el.options[el.selectedIndex]?.text || cat;
+              updated.push(`Category ${optText}`);
+              matchedInFrag = true;
+              return;
+            }
+          }
+        }
+      }
+
+      if (!matchedInFrag) {
+        skipped.push(fragment);
+      }
+    });
+
+    // Auto-recalculate outstanding for sale panel
+    if (panelType === 'sale') {
+      const totEl = container.querySelector('#vc-total');
+      const paidEl = container.querySelector('#vc-paid');
+      const outEl = container.querySelector('#vc-outstanding');
+      if (totEl && paidEl && outEl) {
+        const tot = parseFloat(totEl.value) || 0;
+        const paid = parseFloat(paidEl.value) || 0;
+        outEl.value = Math.max(0, tot - paid).toFixed(2);
+      }
+    }
+
+    return {
+      success: updated.length > 0,
+      updated,
+      skipped
+    };
   }
 
   // ── Editable Confirmation Card ────────────────────────────
@@ -767,17 +1738,28 @@ const VoiceAI = (() => {
       ${transcript ? `
         <div style="background:#EDE9FB;border-radius:10px;padding:10px 14px;margin-bottom:12px;font-size:0.86rem;color:#351573;border-left:4px solid #5426A8;">
           <strong>Recognized Speech:</strong> "${transcript}"
+          ${(extracted._normalizedTranscript && extracted._normalizedTranscript !== transcript) ? `
+            <div style="font-size:0.75rem;color:#6B7280;margin-top:4px;">
+              <strong>Normalized:</strong> "${extracted._normalizedTranscript}"
+            </div>
+          ` : ''}
         </div>
       ` : ''}
 
       ${questionsHtml}
 
-      <div style="font-size:0.78rem;color:#6B7280;margin-bottom:0.75rem;display:flex;align-items:center;justify-content:space-between;">
-        <span>🎙️ Tap any field's mic to update it by voice</span>
-        <span id="vc-fallback-note" style="display:none;color:#B45309;font-weight:600;">Manual typing enabled</span>
-      </div>
-
       <form id="voice-confirm-form">
+        <div style="margin-bottom:14px;background:#F8F6FD;border:1.5px solid #D4CAF5;border-radius:10px;padding:12px;text-align:center;">
+          <button type="button" class="btn-speak-change" id="vc-speak-change-btn"
+            style="background:linear-gradient(135deg, #5426A8, #7B52D3);color:#fff;border:none;border-radius:20px;padding:8px 18px;font-size:0.92rem;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;box-shadow:0 2px 6px rgba(84,38,168,0.25);transition:all 0.15s;">
+            <span>🎤 Speak a change</span>
+          </button>
+          <div style="font-size:0.78rem;color:#6B7280;margin-top:6px;">
+            Say the field and value, e.g. 'total 600, paid 500, UPI'
+          </div>
+          <div id="vc-speech-feedback" style="display:none;margin-top:8px;font-size:0.85rem;line-height:1.4;"></div>
+        </div>
+
         ${_buildFormFields(extracted, mode)}
 
         <div style="display:flex;gap:12px;margin-top:1.4rem;">
@@ -802,222 +1784,129 @@ const VoiceAI = (() => {
     const totalInput = card.querySelector('#vc-total');
     const paidInput = card.querySelector('#vc-paid');
     const outInput = card.querySelector('#vc-outstanding');
+    const paymodeSelect = card.querySelector('#vc-paymode');
+
     function recalc() {
       const t = parseFloat(totalInput?.value) || 0;
       const p = parseFloat(paidInput?.value) || 0;
       if (outInput) outInput.value = Math.max(0, t - p).toFixed(2);
+      if (p === 0) {
+        const feedbackEl = card.querySelector('#vc-paymode-feedback');
+        if (feedbackEl && feedbackEl.textContent.includes('Select how the payment was received')) {
+          feedbackEl.style.display = 'none';
+        }
+        if (paymodeSelect) paymodeSelect.style.borderColor = '#D4CAF5';
+      }
     }
     if (mode === 'sale') {
       totalInput?.addEventListener('input', recalc);
       paidInput?.addEventListener('input', recalc);
-    }
-
-    // Active recognition instance for individual field edits
-    let _fieldRec = null;
-
-    function stopFieldRec() {
-      if (_fieldRec) {
-        try { _fieldRec.abort(); } catch (_) {}
-        _fieldRec = null;
+      if (paymodeSelect) {
+        paymodeSelect.addEventListener('change', () => {
+          const feedbackEl = card.querySelector('#vc-paymode-feedback');
+          if (feedbackEl && feedbackEl.textContent.includes('Select how the payment was received')) {
+            feedbackEl.style.display = 'none';
+          }
+          paymodeSelect.style.borderColor = '#D4CAF5';
+          if (paymodeSelect.value === 'credit') {
+            if (paidInput) {
+              paidInput.value = '0';
+              recalc();
+            }
+          }
+        });
       }
-      card.querySelectorAll('.vc-field-mic-btn').forEach(b => {
-        b.dataset.active = 'false';
-        b.innerHTML = '🎙️';
-        b.style.background = 'linear-gradient(135deg, #5426A8, #7B52D3)';
-        b.style.boxShadow = '0 2px 6px rgba(84,38,168,0.25)';
-      });
     }
 
-    function enableManualFallback() {
-      card.querySelectorAll('input:not(#vc-outstanding), textarea').forEach(el => {
-        el.removeAttribute('readonly');
-        el.style.background = '#FFFFFF';
-        el.style.cursor = 'text';
-      });
-      card.querySelectorAll('select').forEach(el => {
-        el.style.pointerEvents = 'auto';
-        el.style.background = '#FFFFFF';
-      });
-      const note = card.querySelector('#vc-fallback-note');
-      if (note) note.style.display = 'inline-block';
+    // Panel-level Speak a change button wiring
+    const speakChangeBtn = card.querySelector('#vc-speak-change-btn');
+    const speechFeedback = card.querySelector('#vc-speech-feedback');
+
+    function resetSpeakChangeBtn() {
+      if (!speakChangeBtn) return;
+      speakChangeBtn.dataset.active = 'false';
+      speakChangeBtn.innerHTML = '<span>🎤 Speak a change</span>';
+      speakChangeBtn.style.background = 'linear-gradient(135deg, #5426A8, #7B52D3)';
+      speakChangeBtn.style.boxShadow = '0 2px 6px rgba(84,38,168,0.25)';
     }
 
-    if (!isSupported()) {
-      enableManualFallback();
-    }
-
-    // Attach click events to field mic buttons
-    card.querySelectorAll('.vc-field-mic-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
+    if (speakChangeBtn) {
+      speakChangeBtn.addEventListener('click', (e) => {
         e.preventDefault();
-        const targetId = btn.dataset.target;
-        const targetType = btn.dataset.type;
-        const targetEl = card.querySelector('#' + targetId);
-        const feedbackEl = card.querySelector('#' + targetId + '-feedback');
 
-        if (!targetEl) return;
-
-        // Toggle: if this field mic is already active, stop it
-        if (_fieldRec && btn.dataset.active === 'true') {
-          stopFieldRec();
-          if (feedbackEl) feedbackEl.style.display = 'none';
+        if (speakChangeBtn.dataset.active === 'true') {
+          stopOneShot();
+          resetSpeakChangeBtn();
           return;
         }
 
-        stopFieldRec();
+        stopOneShot();
 
         if (!isSupported()) {
-          enableManualFallback();
-          if (feedbackEl) {
-            feedbackEl.style.display = 'block';
-            feedbackEl.innerHTML = '<span style="color:#B45309;">Voice not supported. Keyboard editing enabled.</span>';
+          if (speechFeedback) {
+            speechFeedback.style.display = 'block';
+            speechFeedback.innerHTML = '<span style="color:#B45309;">Voice not supported in this browser.</span>';
           }
           return;
         }
 
-        const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-        try {
-          _fieldRec = new SpeechRec();
-        } catch (_) {
-          enableManualFallback();
-          return;
-        }
+        const chosenSpeechLang = getSpeechLang();
 
-        const currentAppLang = (typeof Auth !== 'undefined' && Auth.getLang()) || 'en';
-        _fieldRec.lang = LANG_MAP[currentAppLang] || 'en-IN';
-        _fieldRec.continuous = false;
-        _fieldRec.interimResults = false;
-        _fieldRec.maxAlternatives = 3;
-
-        _fieldRec.onstart = () => {
-          btn.dataset.active = 'true';
-          btn.innerHTML = '⏳';
-          btn.style.background = '#7B52D3';
-          btn.style.boxShadow = '0 0 10px #7B52D3';
-          if (feedbackEl) {
-            feedbackEl.style.display = 'block';
-            feedbackEl.innerHTML = '<span style="color:#5426A8;font-weight:600;">🎙️ Listening… Speak value</span>';
-          }
-        };
-
-        _fieldRec.onresult = (event) => {
-          const heard = event.results[0][0].transcript.trim();
-          btn.dataset.active = 'false';
-          btn.innerHTML = '🎙️';
-          btn.style.background = 'linear-gradient(135deg, #5426A8, #7B52D3)';
-          btn.style.boxShadow = '0 2px 6px rgba(84,38,168,0.25)';
-
-          if (feedbackEl) {
-            feedbackEl.style.display = 'block';
-            feedbackEl.innerHTML = `<span style="color:#3A1878;font-weight:600;">Heard: "${heard}"</span>`;
-          }
-
-          let matched = false;
-
-          if (targetType === 'number') {
-            const nums = _findNumbers(heard);
-            if (nums.length > 0) {
-              targetEl.value = nums[0].value;
-              matched = true;
-              if (mode === 'sale') recalc();
+        listenOnce({
+          lang: chosenSpeechLang,
+          onStart: () => {
+            speakChangeBtn.dataset.active = 'true';
+            speakChangeBtn.innerHTML = '<span>⏳ Listening…</span>';
+            speakChangeBtn.style.background = '#7B52D3';
+            speakChangeBtn.style.boxShadow = '0 0 10px #7B52D3';
+            if (speechFeedback) {
+              speechFeedback.style.display = 'block';
+              speechFeedback.innerHTML = '<span style="color:#5426A8;font-weight:600;">🎙️ Listening… Speak your changes</span>';
             }
-          } else if (targetType === 'unit') {
-            const u = _findUnit(heard);
-            if (u) {
-              targetEl.value = u.normalised;
-              matched = true;
+          },
+          onResult: (heard) => {
+            resetSpeakChangeBtn();
+            const res = _applySpokenChanges(mode, heard);
+
+            if (speechFeedback) {
+              speechFeedback.style.display = 'block';
+              let msgHtml = `<div style="color:#3A1878;font-weight:600;margin-bottom:2px;">Heard: "${heard}"</div>`;
+              if (res.updated && res.updated.length > 0) {
+                msgHtml += `<div style="color:#15803D;font-weight:700;">✓ Updated: ${res.updated.join(', ')}</div>`;
+              }
+              if (res.skipped && res.skipped.length > 0) {
+                const skippedStr = res.skipped.join('", "');
+                msgHtml += `<div style="color:#B45309;font-size:0.8rem;margin-top:2px;">Not understood: "${skippedStr}". Say the field name, e.g. 'total 600'.</div>`;
+              }
+              if ((!res.updated || res.updated.length === 0) && (!res.skipped || res.skipped.length === 0)) {
+                msgHtml += `<div style="color:#B45309;font-weight:600;margin-top:2px;">Nothing understood. Say the field name, e.g. 'total 600'.</div>`;
+              }
+              speechFeedback.innerHTML = msgHtml;
             }
-          } else if (targetType === 'product') {
-            const p = _matchProduct(heard);
-            if (p) {
-              targetEl.value = p.id;
-              matched = true;
-            } else {
-              for (let opt of targetEl.options) {
-                if (opt.text.toLowerCase().includes(heard.toLowerCase()) || heard.toLowerCase().includes(opt.text.toLowerCase())) {
-                  targetEl.value = opt.value;
-                  matched = true;
-                  break;
-                }
+          },
+          onError: (event) => {
+            resetSpeakChangeBtn();
+            if (speechFeedback) {
+              speechFeedback.style.display = 'block';
+              if (event.error === 'not-allowed' || event.error === 'network' || event.error === 'audio-capture') {
+                speechFeedback.innerHTML = `<span style="color:#B45309;">Mic ${event.error}.</span>`;
+              } else if (event.error === 'no-speech') {
+                speechFeedback.innerHTML = '<span style="color:#B45309;">No speech detected. Tap mic to try again.</span>';
+              } else {
+                speechFeedback.innerHTML = `<span style="color:#B45309;">Error: ${event.error || 'speech failed'}</span>`;
               }
             }
-          } else if (targetType === 'customer' || targetType === 'vendor' || targetType === 'text') {
-            if (heard.length > 0) {
-              targetEl.value = heard;
-              matched = true;
-            }
-          } else if (targetType === 'rating') {
-            const nums = _findNumbers(heard);
-            if (nums.length > 0 && nums[0].value >= 1 && nums[0].value <= 5) {
-              targetEl.value = Math.round(nums[0].value);
-              matched = true;
-            }
-          } else if (targetType === 'payment-mode') {
-            const h = heard.toLowerCase();
-            if (h.includes('cash') || h.includes('nagad') || h.includes('rokad')) {
-              targetEl.value = 'cash'; matched = true;
-            } else if (h.includes('upi') || h.includes('gpay') || h.includes('paytm') || h.includes('phonepe') || h.includes('online')) {
-              targetEl.value = 'upi'; matched = true;
-            } else if (h.includes('cheque') || h.includes('check')) {
-              targetEl.value = 'cheque'; matched = true;
-            }
+          },
+          onEnd: () => {
+            resetSpeakChangeBtn();
           }
-
-          if (matched) {
-            setTimeout(() => {
-              if (feedbackEl) {
-                feedbackEl.innerHTML = `<span style="color:#15803D;font-weight:600;">✓ Updated: "${heard}"</span>`;
-                setTimeout(() => { if (feedbackEl) feedbackEl.style.display = 'none'; }, 2500);
-              }
-            }, 400);
-          } else {
-            setTimeout(() => {
-              if (feedbackEl) {
-                feedbackEl.innerHTML = '<span style="color:#B45309;font-weight:600;">Didn\'t catch that, tap the mic and try again.</span>';
-              }
-            }, 400);
-          }
-        };
-
-        _fieldRec.onerror = (event) => {
-          btn.dataset.active = 'false';
-          btn.innerHTML = '🎙️';
-          btn.style.background = 'linear-gradient(135deg, #5426A8, #7B52D3)';
-          btn.style.boxShadow = '0 2px 6px rgba(84,38,168,0.25)';
-
-          if (event.error === 'not-allowed' || event.error === 'network' || event.error === 'audio-capture') {
-            enableManualFallback();
-            if (feedbackEl) {
-              feedbackEl.style.display = 'block';
-              feedbackEl.innerHTML = `<span style="color:#B45309;">Mic ${event.error}. Keyboard editing enabled.</span>`;
-            }
-          } else if (event.error === 'no-speech') {
-            if (feedbackEl) {
-              feedbackEl.style.display = 'block';
-              feedbackEl.innerHTML = '<span style="color:#B45309;">No speech detected. Tap mic to try again.</span>';
-            }
-          }
-        };
-
-        _fieldRec.onend = () => {
-          btn.dataset.active = 'false';
-          btn.innerHTML = '🎙️';
-          btn.style.background = 'linear-gradient(135deg, #5426A8, #7B52D3)';
-          btn.style.boxShadow = '0 2px 6px rgba(84,38,168,0.25)';
-          _fieldRec = null;
-        };
-
-        try {
-          _fieldRec.start();
-        } catch (_) {
-          enableManualFallback();
-        }
+        }, chosenSpeechLang);
       });
-    });
+    }
 
     // Close handlers
     const cancelAction = () => {
-      stopFieldRec();
+      stopOneShot();
       overlay.remove();
       if (onCancel) onCancel();
     };
@@ -1027,7 +1916,25 @@ const VoiceAI = (() => {
     // Submit handler
     document.getElementById('voice-confirm-form').onsubmit = (e) => {
       e.preventDefault();
-      stopFieldRec();
+
+      if (mode === 'sale') {
+        const paidVal = parseFloat(card.querySelector('#vc-paid')?.value) || 0;
+        const paymodeVal = card.querySelector('#vc-paymode')?.value || '';
+        if (paidVal > 0 && (!paymodeVal || paymodeVal === 'credit')) {
+          const feedbackEl = card.querySelector('#vc-paymode-feedback');
+          if (feedbackEl) {
+            feedbackEl.style.display = 'block';
+            feedbackEl.innerHTML = '<span style="color:#DC2626;font-weight:600;">Select how the payment was received.</span>';
+          }
+          const pSelect = card.querySelector('#vc-paymode');
+          if (pSelect) {
+            pSelect.style.borderColor = '#DC2626';
+          }
+          return;
+        }
+      }
+
+      stopOneShot();
       const finalData = _collectFormData(card, mode, transcript);
       overlay.remove();
       if (onConfirm) onConfirm(finalData);
@@ -1046,79 +1953,74 @@ const VoiceAI = (() => {
     const unitOptions = ['kg', 'g', 'litre', 'ml', 'pcs', 'box', 'packet', 'bag', 'dozen']
       .map(u => `<option value="${u}" ${data.unit === u ? 'selected' : ''}>${u}</option>`).join('');
 
-    const field = (id, labelText, value, type = 'text', extra = '', fieldType = 'text') => {
+    const paymodeOptions = [
+      { val: '', label: 'Select method' },
+      { val: 'cash', label: 'Cash' },
+      { val: 'upi', label: 'UPI' },
+      { val: 'bank', label: 'Bank Transfer (Online)' },
+      { val: 'cheque', label: 'Cheque' },
+      { val: 'credit', label: 'Credit (Udhari / Pay Later)' },
+      { val: 'other', label: 'Other' }
+    ].map(opt => `<option value="${opt.val}" ${data.paymentMode === opt.val ? 'selected' : ''}>${opt.label}</option>`).join('');
+
+    const field = (id, labelText, value, type = 'text', extra = '') => {
       const isAuto = id === 'vc-outstanding';
-      const bgStyle = isAuto ? 'background:#F9FAFB;color:#DC2626;font-weight:700;' : 'background:#FAF8FF;color:#1F2937;';
+      const bgStyle = isAuto ? 'background:#F9FAFB;color:#DC2626;font-weight:700;' : 'background:#FFFFFF;color:#1F2937;';
       return `
       <div style="margin-bottom:0.75rem;">
         <label style="display:block;font-size:0.83rem;font-weight:700;color:#374151;margin-bottom:0.25rem;">${labelText}</label>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <input id="${id}" type="${type}" value="${value != null ? value : ''}" readonly ${extra}
-            style="flex:1;width:100%;padding:0.6rem 0.8rem;border:1.5px solid #D4CAF5;border-radius:8px;font-size:0.92rem;outline:none;box-sizing:border-box;${bgStyle}"
-            onfocus="this.style.borderColor='#5426A8'" onblur="this.style.borderColor='#D4CAF5'">
-          ${!isAuto ? `
-            <button type="button" class="vc-field-mic-btn" data-target="${id}" data-type="${fieldType}" title="Tap to speak and edit"
-              style="width:36px;height:36px;min-width:36px;border-radius:50%;border:none;background:linear-gradient(135deg, #5426A8, #7B52D3);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:0.95rem;box-shadow:0 2px 6px rgba(84,38,168,0.25);transition:transform 0.15s,box-shadow 0.15s;">
-              🎙️
-            </button>
-          ` : ''}
-        </div>
-        <div id="${id}-feedback" style="font-size:0.75rem;margin-top:3px;display:none;min-height:16px;"></div>
+        <input id="${id}" type="${type}" value="${value != null ? value : ''}" ${isAuto ? 'readonly' : ''} ${extra}
+          style="width:100%;padding:0.6rem 0.8rem;border:1.5px solid #D4CAF5;border-radius:8px;font-size:0.92rem;outline:none;box-sizing:border-box;${bgStyle}"
+          onfocus="this.style.borderColor='#5426A8'" onblur="this.style.borderColor='#D4CAF5'">
       </div>`;
     };
 
-    const selectField = (id, labelText, options, fieldType = 'select') => `
+    const selectField = (id, labelText, options) => `
       <div style="margin-bottom:0.75rem;">
         <label style="display:block;font-size:0.83rem;font-weight:700;color:#374151;margin-bottom:0.25rem;">${labelText}</label>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <select id="${id}"
-            style="flex:1;width:100%;padding:0.6rem 0.8rem;border:1.5px solid #D4CAF5;border-radius:8px;font-size:0.92rem;outline:none;box-sizing:border-box;background:#FAF8FF;color:#1F2937;pointer-events:none;">
-            ${options}
-          </select>
-          <button type="button" class="vc-field-mic-btn" data-target="${id}" data-type="${fieldType}" title="Tap to speak and edit"
-            style="width:36px;height:36px;min-width:36px;border-radius:50%;border:none;background:linear-gradient(135deg, #5426A8, #7B52D3);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:0.95rem;box-shadow:0 2px 6px rgba(84,38,168,0.25);transition:transform 0.15s,box-shadow 0.15s;">
-            🎙️
-          </button>
-        </div>
-        <div id="${id}-feedback" style="font-size:0.75rem;margin-top:3px;display:none;min-height:16px;"></div>
+        <select id="${id}"
+          style="width:100%;padding:0.6rem 0.8rem;border:1.5px solid #D4CAF5;border-radius:8px;font-size:0.92rem;outline:none;box-sizing:border-box;background:#FFFFFF;color:#1F2937;">
+          ${options}
+        </select>
       </div>`;
 
     if (mode === 'sale') {
       return `
-        ${field('vc-customer', 'Customer Name *', data.customer || '', 'text', '', 'customer')}
-        ${selectField('vc-product', 'Product *', inventoryOptions || `<option value="">${data.product || 'Select product'}</option>`, 'product')}
+        ${field('vc-customer', 'Customer Name *', data.customer || '', 'text')}
+        ${selectField('vc-product', 'Product *', inventoryOptions || `<option value="">${data.product || 'Select product'}</option>`)}
         <div style="display:flex;gap:10px;">
-          <div style="flex:1;">${field('vc-qty', 'Quantity *', data.qty != null ? data.qty : 1, 'number', 'min="0.01" step="0.01"', 'number')}</div>
-          <div style="width:140px;">${selectField('vc-unit', 'Unit *', unitOptions, 'unit')}</div>
+          <div style="flex:1;">${field('vc-qty', 'Quantity *', data.qty != null ? data.qty : 1, 'number', 'min="0.01" step="0.01"')}</div>
+          <div style="width:140px;">${selectField('vc-unit', 'Unit *', unitOptions)}</div>
         </div>
         <div style="display:flex;gap:10px;">
-          <div style="flex:1;">${field('vc-total', 'Total Amount ₹ *', data.total || 0, 'number', 'min="0" step="0.01"', 'number')}</div>
-          <div style="flex:1;">${field('vc-paid', 'Amount Paid ₹ *', data.paid || 0, 'number', 'min="0" step="0.01"', 'number')}</div>
+          <div style="flex:1;">${field('vc-total', 'Total Amount ₹ *', data.total || 0, 'number', 'min="0" step="0.01"')}</div>
+          <div style="flex:1;">${field('vc-paid', 'Amount Paid ₹ *', data.paid || 0, 'number', 'min="0" step="0.01"')}</div>
         </div>
+        ${selectField('vc-paymode', 'Payment Method', paymodeOptions)}
         ${field('vc-outstanding', 'Outstanding Balance ₹ (Auto-calculated)', data.outstanding != null ? data.outstanding : 0, 'number', 'style="background:#F9FAFB;color:#DC2626;font-weight:700;"')}
       `;
     }
 
     if (mode === 'stock') {
       return `
-        ${selectField('vc-product', 'Product *', inventoryOptions || `<option value="">${data.product || 'Select product'}</option>`, 'product')}
+        ${selectField('vc-product', 'Product *', inventoryOptions || `<option value="">${data.product || 'Select product'}</option>`)}
         <div style="display:flex;gap:10px;">
-          <div style="flex:1;">${field('vc-qty', 'Quantity *', data.qty || 1, 'number', 'min="0.01" step="0.01"', 'number')}</div>
-          <div style="width:140px;">${selectField('vc-unit', 'Unit *', unitOptions, 'unit')}</div>
+          <div style="flex:1;">${field('vc-qty', 'Quantity *', data.qty || 1, 'number', 'min="0.01" step="0.01"')}</div>
+          <div style="width:140px;">${selectField('vc-unit', 'Unit *', unitOptions)}</div>
         </div>
-        ${field('vc-vendor', 'Vendor / Company Name', data.vendor || '', 'text', '', 'vendor')}
+        ${field('vc-vendor', 'Vendor / Company Name', data.vendor || '', 'text')}
       `;
     }
 
     if (mode === 'payment') {
       return `
-        ${field('vc-customer', 'Customer Name *', data.customer || '', 'text', '', 'customer')}
-        ${field('vc-paid', 'Amount Paid ₹ *', data.paid || '', 'number', 'min="0.01" step="0.01"', 'number')}
+        ${field('vc-customer', 'Customer Name *', data.customer || '', 'text')}
+        ${field('vc-paid', 'Amount Paid ₹ *', data.paid || '', 'number', 'min="0.01" step="0.01"')}
         ${selectField('vc-mode', 'Payment Mode', `
           <option value="cash" ${data.mode === 'cash' ? 'selected' : ''}>Cash</option>
           <option value="upi" ${data.mode === 'upi' ? 'selected' : ''}>UPI / GPay / PhonePe</option>
           <option value="cheque" ${data.mode === 'cheque' ? 'selected' : ''}>Cheque</option>
-        `, 'payment-mode')}
+        `)}
       `;
     }
 
@@ -1127,24 +2029,17 @@ const VoiceAI = (() => {
         `<option value="${n}" ${data.rating === n ? 'selected' : ''}>${'★'.repeat(n)}${'☆'.repeat(5-n)} (${n} Star${n > 1 ? 's' : ''})</option>`
       ).join('');
       return `
-        ${field('vc-customer', 'Customer Name *', data.customer || '', 'text', '', 'customer')}
-        ${selectField('vc-product', 'Product or Service', inventoryOptions || `<option value="">General</option>`, 'product')}
-        ${selectField('vc-rating', 'Rating', stars, 'rating')}
+        ${field('vc-customer', 'Customer Name *', data.customer || '', 'text')}
+        ${selectField('vc-product', 'Product or Service', inventoryOptions || `<option value="">General</option>`)}
+        ${selectField('vc-rating', 'Rating', stars)}
         <div style="margin-bottom:0.75rem;">
           <label style="display:block;font-size:0.83rem;font-weight:700;color:#374151;margin-bottom:0.25rem;">Feedback Remark</label>
-          <div style="display:flex;align-items:flex-start;gap:8px;">
-            <textarea id="vc-comment" rows="3" readonly style="flex:1;width:100%;padding:0.6rem 0.8rem;border:1.5px solid #D4CAF5;border-radius:8px;font-size:0.92rem;box-sizing:border-box;background:#FAF8FF;color:#1F2937;">${data.comment || ''}</textarea>
-            <button type="button" class="vc-field-mic-btn" data-target="vc-comment" data-type="text" title="Tap to speak and edit"
-              style="width:36px;height:36px;min-width:36px;border-radius:50%;border:none;background:linear-gradient(135deg, #5426A8, #7B52D3);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:0.95rem;box-shadow:0 2px 6px rgba(84,38,168,0.25);margin-top:2px;">
-              🎙️
-            </button>
-          </div>
-          <div id="vc-comment-feedback" style="font-size:0.75rem;margin-top:3px;display:none;min-height:16px;"></div>
+          <textarea id="vc-comment" rows="3" style="width:100%;padding:0.6rem 0.8rem;border:1.5px solid #D4CAF5;border-radius:8px;font-size:0.92rem;box-sizing:border-box;background:#FFFFFF;color:#1F2937;">${data.comment || ''}</textarea>
         </div>
       `;
     }
 
-    return field('vc-raw', 'Raw Text', data._raw || '', 'text', '', 'text');
+    return field('vc-raw', 'Raw Text', data._raw || '', 'text');
   }
 
   function _collectFormData(card, mode, transcript) {
@@ -1171,7 +2066,8 @@ const VoiceAI = (() => {
         unit: val('vc-unit') || 'kg',
         total,
         paid,
-        outstanding: Math.max(0, total - paid)
+        outstanding: Math.max(0, total - paid),
+        paymentMode: val('vc-paymode')
       };
     }
 
@@ -1358,6 +2254,115 @@ const VoiceAI = (() => {
     if (stale) stale.remove();
   }
 
+  // ── One-shot speech recognition helper ─────────────────────
+  let _activeOneShot = null;
+  let _oneShotSilenceTimer = null;
+
+  function clearSilenceTimer() {
+    if (_oneShotSilenceTimer) {
+      clearTimeout(_oneShotSilenceTimer);
+      _oneShotSilenceTimer = null;
+    }
+  }
+
+  function startSilenceTimer(ms = 2500) {
+    clearSilenceTimer();
+    _oneShotSilenceTimer = setTimeout(() => {
+      if (_activeOneShot) {
+        try { _activeOneShot.stop(); } catch (_) {}
+      }
+    }, ms);
+  }
+
+  function stopOneShot() {
+    clearSilenceTimer();
+    if (_activeOneShot) {
+      try { _activeOneShot.abort(); } catch (_) {}
+      _activeOneShot = null;
+    }
+  }
+
+  function listenOnce(callbacks = {}, speechLang) {
+    stopOneShot();
+
+    if (!isSupported()) {
+      const err = { error: 'not-supported' };
+      if (typeof callbacks === 'function') callbacks(null, err);
+      else if (callbacks && callbacks.onError) callbacks.onError(err);
+      return null;
+    }
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let rec;
+    try {
+      rec = new SpeechRec();
+    } catch (e) {
+      const err = { error: 'init-failed' };
+      if (typeof callbacks === 'function') callbacks(null, err);
+      else if (callbacks && callbacks.onError) callbacks.onError(err);
+      return null;
+    }
+
+    const lang = speechLang || (callbacks && callbacks.lang) || getSpeechLang();
+    rec.lang = lang;
+    rec.continuous = false;
+    rec.interimResults = false;
+    rec.maxAlternatives = 5;
+
+    _activeOneShot = rec;
+
+    rec.onstart = () => {
+      startSilenceTimer(4000);
+      if (callbacks && typeof callbacks.onStart === 'function') callbacks.onStart();
+    };
+
+    rec.onsoundstart = () => {
+      clearSilenceTimer();
+    };
+
+    rec.onspeechstart = () => {
+      clearSilenceTimer();
+    };
+
+    rec.onspeechend = () => {
+      startSilenceTimer(2500);
+    };
+
+    rec.onsoundend = () => {
+      startSilenceTimer(2500);
+    };
+
+    rec.onresult = (event) => {
+      clearSilenceTimer();
+      const heard = event.results && event.results[0] && event.results[0][0] ? event.results[0][0].transcript.trim() : '';
+      if (callbacks && typeof callbacks.onResult === 'function') callbacks.onResult(heard, event);
+      if (typeof callbacks === 'function') callbacks(heard, null);
+    };
+
+    rec.onerror = (event) => {
+      clearSilenceTimer();
+      if (callbacks && typeof callbacks.onError === 'function') callbacks.onError(event);
+      if (typeof callbacks === 'function') callbacks(null, event);
+    };
+
+    rec.onend = () => {
+      clearSilenceTimer();
+      if (_activeOneShot === rec) _activeOneShot = null;
+      if (callbacks && typeof callbacks.onEnd === 'function') callbacks.onEnd();
+    };
+
+    try {
+      rec.start();
+    } catch (err) {
+      clearSilenceTimer();
+      if (callbacks && typeof callbacks.onError === 'function') callbacks.onError(err);
+      if (typeof callbacks === 'function') callbacks(null, err);
+      return null;
+    }
+
+    return rec;
+  }
+
   // ── Public API ────────────────────────────────────────────
   const publicApi = {
     start,
@@ -1367,7 +2372,18 @@ const VoiceAI = (() => {
     showConfirmation,
     speakText,
     PRESET_VOICE_SAMPLES,
-    get isListening() { return _isListening; }
+    get isListening() { return _isListening; },
+    listenOnce,
+    stopOneShot,
+    applySpokenChanges: _applySpokenChanges,
+    _applySpokenChanges,
+    matchProduct: _matchProduct,
+    findNumbers: _findNumbers,
+    findUnit: _findUnit,
+    normalizeTranscript: _normalizeTranscript,
+    fuzzyMatch: _fuzzyMatch,
+    getSpeechLang,
+    setSpeechLang
   };
 
   if (typeof window !== 'undefined') {

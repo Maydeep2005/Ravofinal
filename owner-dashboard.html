@@ -313,8 +313,17 @@
       <a data-section="feedback">
         <span class="nav-icon">⭐</span> Customer Feedback
       </a>
+      <a data-section="faq">
+        <span class="nav-icon">❓</span> FAQ
+      </a>
+      <a data-section="voiceHistory">
+        <span class="nav-icon">🎙️</span> Voice History
+      </a>
       <a data-section="reports">
         <span class="nav-icon">📋</span> <span data-i18n="reports">Daily Reports</span>
+      </a>
+      <a data-section="copilot">
+        <span class="nav-icon">🧠</span> <span data-i18n="copilot">Ask Ravo</span>
       </a>
       <a data-section="team">
         <span class="nav-icon">🤝</span> <span data-i18n="team">Staff &amp; Invites</span>
@@ -527,6 +536,160 @@
       </section>
 
       <!-- ═══════════════════════════════════════════
+           SECTION: FAQ
+      ═══════════════════════════════════════════ -->
+      <section class="section" id="section-faq">
+        <div class="section-title">❓ Frequently Asked Questions (FAQ)</div>
+        <p style="font-size:0.9rem;color:#6B7280;margin-bottom:20px;">
+          Learn how to use Ravo Voice AI, speech presets, troubleshooting tips, and privacy practices.
+        </p>
+
+        <div class="faq-accordion" style="max-width:850px;">
+          <!-- Q1: How to use mic -->
+          <details style="background:#fff;border:1.5px solid #EDE8F7;border-radius:12px;margin-bottom:14px;padding:16px 20px;cursor:pointer;box-shadow:0 2px 8px rgba(84,38,168,0.04);transition:all 0.2s;" open>
+            <summary style="font-weight:700;color:#5426A8;font-size:1.02rem;outline:none;user-select:none;">
+              🎙️ How do I use the Voice Assistant?
+            </summary>
+            <div style="margin-top:12px;font-size:0.92rem;color:#374151;line-height:1.65;border-top:1px solid #F3EEFB;padding-top:12px;">
+              <p style="margin-bottom:8px;">Using voice in Ravo is simple and conversational:</p>
+              <ol style="padding-left:20px;margin-bottom:8px;">
+                <li>Click the purple floating mic button <strong>🎤</strong> in the bottom right corner or click <strong>+ Record Sale by Voice</strong> on the Overview page.</li>
+                <li>Select the type of record you wish to create: <em>Record Sale</em>, <em>Record Payment</em>, <em>Incoming Stock</em>, or <em>Customer Feedback</em>.</li>
+                <li>Click the microphone icon and speak naturally in English, Hindi, Hinglish, or Gujarati.</li>
+                <li>Ravo automatically transcribes your speech and fills an editable confirmation panel.</li>
+                <li>Review the extracted details. You can type directly to edit or tap any field's mic to update specific values by voice, then click <strong>Confirm &amp; Save</strong>.</li>
+              </ol>
+            </div>
+          </details>
+
+          <!-- Q2: Example commands -->
+          <details style="background:#fff;border:1.5px solid #EDE8F7;border-radius:12px;margin-bottom:14px;padding:16px 20px;cursor:pointer;box-shadow:0 2px 8px rgba(84,38,168,0.04);transition:all 0.2s;">
+            <summary style="font-weight:700;color:#5426A8;font-size:1.02rem;outline:none;user-select:none;">
+              🗣️ What are example voice commands I can speak?
+            </summary>
+            <div style="margin-top:12px;font-size:0.92rem;color:#374151;line-height:1.65;border-top:1px solid #F3EEFB;padding-top:12px;">
+              <p style="margin-bottom:8px;">Ravo recognizes Indian retail speech patterns, quantities, units, amounts, and payment methods:</p>
+              <div style="display:flex;flex-direction:column;gap:10px;">
+                <div style="background:#F8F6FD;border-left:4px solid #5426A8;border-radius:8px;padding:10px 14px;">
+                  <strong style="color:#5426A8;">🛒 Record Sale:</strong>
+                  <ul style="margin:6px 0 0;padding-left:20px;">
+                    <li><em>"Ramesh ne 2000 ka mithai liya, 1200 de diye"</em> (Customer: Ramesh, Total: ₹2000, Paid: ₹1200, Outstanding: ₹800)</li>
+                    <li><em>"Priya ne 5 kg Basmati Rice liya 500 rupees me, full payment kiya"</em></li>
+                    <li><em>"Suresh bhai e 500 nu tel lidhu, 300 aapi didha"</em> (Gujarati sale)</li>
+                    <li><em>"Sunita Verma ne 2 kg Toor Dal liya 280 ka, 200 de diye"</em></li>
+                  </ul>
+                </div>
+                <div style="background:#F8F6FD;border-left:4px solid #7B52D3;border-radius:8px;padding:10px 14px;">
+                  <strong style="color:#7B52D3;">💰 Record Payment:</strong>
+                  <ul style="margin:6px 0 0;padding-left:20px;">
+                    <li><em>"Ramesh Sharma ne 800 rupaye cash de diye"</em></li>
+                    <li><em>"Dhanraj Grocers paid 4500 via UPI GPay"</em></li>
+                  </ul>
+                </div>
+                <div style="background:#F8F6FD;border-left:4px solid #3A1878;border-radius:8px;padding:10px 14px;">
+                  <strong style="color:#3A1878;">📥 Incoming Stock:</strong>
+                  <ul style="margin:6px 0 0;padding-left:20px;">
+                    <li><em>"50 kg Atta delivery aayi Rajdhani Flour Mills se"</em></li>
+                    <li><em>"Parle-G 20 box received from Amul vendor"</em></li>
+                    <li><em>"10 litre Groundnut Oil aavyu Ruchi Oil Industries thi"</em></li>
+                  </ul>
+                </div>
+                <div style="background:#F8F6FD;border-left:4px solid #5426A8;border-radius:8px;padding:10px 14px;">
+                  <strong style="color:#5426A8;">⭐ Customer Feedback:</strong>
+                  <ul style="margin:6px 0 0;padding-left:20px;">
+                    <li><em>"Ramesh Sharma says Atta quality is very fresh and excellent, 5 stars"</em></li>
+                    <li><em>"Dhanraj Grocers gave 3 stars delivery was delayed by one hour"</em></li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <!-- Q3: Languages & picking speech lang -->
+          <details style="background:#fff;border:1.5px solid #EDE8F7;border-radius:12px;margin-bottom:14px;padding:16px 20px;cursor:pointer;box-shadow:0 2px 8px rgba(84,38,168,0.04);transition:all 0.2s;">
+            <summary style="font-weight:700;color:#5426A8;font-size:1.02rem;outline:none;user-select:none;">
+              🌐 Which languages work and how do I pick the speaking language?
+            </summary>
+            <div style="margin-top:12px;font-size:0.92rem;color:#374151;line-height:1.65;border-top:1px solid #F3EEFB;padding-top:12px;">
+              <p>Ravo supports 3 speaking languages with high-accuracy Indian locale recognition:</p>
+              <ul style="padding-left:20px;margin-bottom:10px;">
+                <li><strong>English / Hinglish (en-IN)</strong> — Default. Ideal for natural shopkeeper Hindi + English mixing.</li>
+                <li><strong>हिंदी (hi-IN)</strong> — Optimized for pure Devanagari / Hindi voice input.</li>
+                <li><strong>ગુજરાતી (gu-IN)</strong> — Optimized for Gujarati business and trading phrases.</li>
+              </ul>
+              <p><strong>How to select:</strong> Open the Voice AI modal (click the 🎤 button) and choose your preferred language from the <em>"Speaking:"</em> dropdown. Your selection is remembered in this browser and applies to all voice input and field mics.</p>
+            </div>
+          </details>
+
+          <!-- Q4: Troubleshooting -->
+          <details style="background:#fff;border:1.5px solid #EDE8F7;border-radius:12px;margin-bottom:14px;padding:16px 20px;cursor:pointer;box-shadow:0 2px 8px rgba(84,38,168,0.04);transition:all 0.2s;">
+            <summary style="font-weight:700;color:#5426A8;font-size:1.02rem;outline:none;user-select:none;">
+              🛠️ What should I do if the microphone does not work?
+            </summary>
+            <div style="margin-top:12px;font-size:0.92rem;color:#374151;line-height:1.65;border-top:1px solid #F3EEFB;padding-top:12px;">
+              <ul style="padding-left:20px;margin-bottom:8px;">
+                <li><strong>Use Google Chrome:</strong> The Web Speech API is best supported in Google Chrome, Microsoft Edge, and other Chromium browsers.</li>
+                <li><strong>Grant Microphone Permission:</strong> When the browser asks for microphone access, click <em>Allow</em>. If blocked, tap the lock/tune icon next to the URL in the address bar and enable Microphone access.</li>
+                <li><strong>Check System Mic:</strong> Ensure your computer microphone is connected and unmuted in your system sound settings.</li>
+                <li><strong>Typing is Always Available:</strong> You are never locked out! All fields in confirmation cards can be typed into normally, and manual modals exist for New Sale, Add Product, Record Payment, and Feedback.</li>
+                <li><strong>Quick Voice Presets:</strong> You can also click any of the 4 quick voice preset chips inside the voice modal to test instant extraction without speaking.</li>
+              </ul>
+            </div>
+          </details>
+
+          <!-- Q5: Voice History & Privacy -->
+          <details style="background:#fff;border:1.5px solid #EDE8F7;border-radius:12px;margin-bottom:14px;padding:16px 20px;cursor:pointer;box-shadow:0 2px 8px rgba(84,38,168,0.04);transition:all 0.2s;">
+            <summary style="font-weight:700;color:#5426A8;font-size:1.02rem;outline:none;user-select:none;">
+              🔒 What does Voice History store and how long is it kept?
+            </summary>
+            <div style="margin-top:12px;font-size:0.92rem;color:#374151;line-height:1.65;border-top:1px solid #F3EEFB;padding-top:12px;">
+              <p><strong>100% Text Only:</strong> Ravo never records, uploads, or stores audio files or voice recordings. Only the recognized text transcript, mode, status, and summary are stored.</p>
+              <p><strong>Automatic 24-Hour Expiration:</strong> All voice history entries are stored strictly inside your local browser storage (`localStorage`) and are automatically deleted after 24 hours.</p>
+              <p><strong>Full Control:</strong> You can view all recent transcripts in the <em>Voice History</em> section, re-run any transcript with <em>"Use again"</em>, or clear all entries instantly using <em>"Clear history"</em>.</p>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <!-- ═══════════════════════════════════════════
+           SECTION: VOICE HISTORY
+      ═══════════════════════════════════════════ -->
+      <section class="section" id="section-voiceHistory">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
+          <div>
+            <div class="section-title" style="margin-bottom:4px;">🎙️ Voice History</div>
+            <p style="font-size:0.86rem;color:#6B7280;margin:0;">Recent voice speech transcripts and extraction outcomes.</p>
+          </div>
+          <button class="btn btn-secondary btn-sm" id="clearVoiceHistoryBtn" onclick="OwnerDash.clearVoiceHistory()" style="color:#DC2626;border-color:#FCA5A5;">
+            🗑️ Clear History
+          </button>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table" id="voiceHistoryTable">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Mode</th>
+                <th>What I Heard</th>
+                <th>Result</th>
+                <th>Summary</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="voiceHistoryTableBody">
+              <!-- Populated by owner.js renderVoiceHistory() -->
+            </tbody>
+          </table>
+        </div>
+
+        <div style="font-size:0.82rem;color:#6B7280;margin-top:14px;padding:10px 14px;background:#EDE9FB;border-radius:8px;border-left:4px solid #5426A8;display:flex;align-items:center;gap:8px;">
+          <span>🔒</span>
+          <span><strong>Privacy Note:</strong> Text only. Stored in this browser. Deleted after 24 hours.</span>
+        </div>
+      </section>
+
+      <!-- ═══════════════════════════════════════════
            SECTION 6: DAILY REPORTS
       ═══════════════════════════════════════════ -->
       <section class="section" id="section-reports">
@@ -537,6 +700,97 @@
           <button class="btn btn-success" id="shareWhatsAppBtn" onclick="OwnerDash.shareReportWhatsApp()">💬 Share on WhatsApp</button>
         </div>
         <div id="reportContent"></div>
+      </section>
+
+      <!-- ═══════════════════════════════════════════
+           SECTION: ASK RAVO (BUSINESS COPILOT)
+      ═══════════════════════════════════════════ -->
+      <section class="section" id="section-copilot">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:12px;">
+          <div class="section-title" style="margin-bottom:0;">🧠 Ask Ravo — Business Copilot</div>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span id="copilotDemoBadge" class="badge" style="display:none;background:#EDE9FB;color:#5426A8;border:1px solid #7B52D3;font-weight:700;padding:6px 12px;font-size:0.8rem;border-radius:20px;">
+              📊 DEMO DATA ACTIVE
+            </span>
+            <button class="btn btn-secondary btn-sm" id="copilotLoadDemoBtn" onclick="OwnerDash.loadDemoSales()">
+              📥 Load demo sales (last 14 days)
+            </button>
+            <button class="btn btn-secondary btn-sm" id="copilotRemoveDemoBtn" onclick="OwnerDash.removeDemoSales()" style="display:none;color:#DC2626;border-color:#FCA5A5;">
+              🗑️ Remove demo sales
+            </button>
+          </div>
+        </div>
+        <p style="font-size:0.9rem;color:#6B7280;margin-bottom:20px;">
+          Ask real-time questions about your store performance, smart restocking, best sellers, and outstanding balances. Answers are computed exclusively from your shop data.
+        </p>
+
+        <!-- Question Box Container -->
+        <div style="background:#fff;border-radius:14px;padding:20px;box-shadow:0 2px 10px rgba(84,38,168,0.06);border:1.5px solid #EDE8F7;margin-bottom:20px;">
+          <div style="display:flex;gap:10px;align-items:center;margin-bottom:14px;">
+            <div style="position:relative;flex:1;">
+              <input type="text" id="copilotInput" placeholder="Ask in English, Hindi, Hinglish, or Gujarati (e.g. 'aaj sabse zyada kya bika', 'what should I reorder')..."
+                style="width:100%;padding:12px 48px 12px 16px;border:1.5px solid #D4CAF5;border-radius:10px;font-size:0.98rem;outline:none;box-sizing:border-box;transition:border-color 0.2s;" />
+              <button type="button" id="copilotMicBtn" title="Speak question"
+                style="position:absolute;right:8px;top:50%;transform:translateY(-50%);width:34px;height:34px;border-radius:50%;border:none;background:linear-gradient(135deg,#5426A8,#7B52D3);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:0.95rem;box-shadow:0 2px 6px rgba(84,38,168,0.25);">
+                🎙️
+              </button>
+            </div>
+            <button type="button" class="btn btn-primary" id="copilotAskBtn" style="padding:12px 24px;font-weight:600;display:flex;align-items:center;gap:6px;">
+              <span>Ask</span> 🚀
+            </button>
+            <button type="button" id="copilotMuteToggle" class="btn btn-secondary" title="Toggle voice audio" style="padding:12px 14px;display:flex;align-items:center;gap:6px;">
+              <span id="copilotMuteIcon">🔊</span>
+            </button>
+          </div>
+
+          <!-- Quick Question Chips -->
+          <div>
+            <div style="font-size:0.82rem;font-weight:700;color:#5426A8;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px;">
+              💡 Quick Questions:
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;" id="copilotQuickChips">
+              <button type="button" class="copilot-chip" data-q="aaj sabse zyada kya bika" style="background:#F8F6FD;border:1px solid #D4CAF5;color:#5426A8;border-radius:20px;padding:6px 14px;font-size:0.85rem;cursor:pointer;transition:all 0.2s;font-weight:500;">
+                🏆 Top Seller Today
+              </button>
+              <button type="button" class="copilot-chip" data-q="kaunsa maal order karna chahiye" style="background:#F8F6FD;border:1px solid #D4CAF5;color:#5426A8;border-radius:20px;padding:6px 14px;font-size:0.85rem;cursor:pointer;transition:all 0.2s;font-weight:500;">
+                📦 What should I reorder?
+              </button>
+              <button type="button" class="copilot-chip" data-q="mera atta kab khatam hoga" style="background:#F8F6FD;border:1px solid #D4CAF5;color:#5426A8;border-radius:20px;padding:6px 14px;font-size:0.85rem;cursor:pointer;transition:all 0.2s;font-weight:500;">
+                ⏳ When will Atta run out?
+              </button>
+              <button type="button" class="copilot-chip" data-q="low stock list" style="background:#F8F6FD;border:1px solid #D4CAF5;color:#5426A8;border-radius:20px;padding:6px 14px;font-size:0.85rem;cursor:pointer;transition:all 0.2s;font-weight:500;">
+                ⚠️ Low Stock List
+              </button>
+              <button type="button" class="copilot-chip" data-q="kisne paise dene hain" style="background:#F8F6FD;border:1px solid #D4CAF5;color:#5426A8;border-radius:20px;padding:6px 14px;font-size:0.85rem;cursor:pointer;transition:all 0.2s;font-weight:500;">
+                💸 Who owes money?
+              </button>
+              <button type="button" class="copilot-chip" data-q="aaj ki collection aur sales" style="background:#F8F6FD;border:1px solid #D4CAF5;color:#5426A8;border-radius:20px;padding:6px 14px;font-size:0.85rem;cursor:pointer;transition:all 0.2s;font-weight:500;">
+                💰 Today's Sales &amp; Collection
+              </button>
+              <button type="button" class="copilot-chip" data-q="aaj ka profit" style="background:#F8F6FD;border:1px solid #D4CAF5;color:#5426A8;border-radius:20px;padding:6px 14px;font-size:0.85rem;cursor:pointer;transition:all 0.2s;font-weight:500;">
+                📈 Today's Profit
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Answer Card Area -->
+        <div id="copilotAnswerCard" style="background:#fff;border-radius:14px;padding:24px;box-shadow:0 2px 10px rgba(84,38,168,0.06);border:1.5px solid #EDE8F7;border-top:4px solid #5426A8;display:none;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;border-bottom:1px solid #F3EEFB;padding-bottom:10px;flex-wrap:wrap;gap:8px;">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span style="font-size:1.15rem;">🤖</span>
+              <span style="font-size:0.82rem;font-weight:700;color:#7B52D3;text-transform:uppercase;letter-spacing:0.5px;">
+                Answered from your shop data
+              </span>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;">
+              <button type="button" id="copilotSpeakBtn" class="btn btn-secondary btn-sm" style="display:flex;align-items:center;gap:6px;">
+                🔊 Listen
+              </button>
+            </div>
+          </div>
+          <div id="copilotAnswerBody" style="font-size:0.95rem;color:#1F2937;line-height:1.6;"></div>
+        </div>
       </section>
 
       <!-- ═══════════════════════════════════════════
@@ -658,8 +912,10 @@
         <select class="form-control" id="saleMode">
           <option value="cash">Cash</option>
           <option value="upi">UPI</option>
+          <option value="bank">Bank Transfer</option>
           <option value="credit">Credit (Pay Later)</option>
           <option value="cheque">Cheque</option>
+          <option value="other">Other</option>
         </select>
       </div>
     </div>
@@ -683,6 +939,18 @@
   <div class="modal-box">
     <div class="modal-title" id="productModalTitle">Add Product</div>
     <input type="hidden" id="productEditId" />
+
+    <div style="margin-bottom:14px;background:#F8F6FD;border:1.5px solid #D4CAF5;border-radius:10px;padding:12px;text-align:center;">
+      <button type="button" class="btn-speak-change" id="prodModalSpeakBtn"
+        style="background:linear-gradient(135deg, #5426A8, #7B52D3);color:#fff;border:none;border-radius:20px;padding:8px 18px;font-size:0.92rem;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;box-shadow:0 2px 6px rgba(84,38,168,0.25);">
+        <span>🎤 Speak a change</span>
+      </button>
+      <div style="font-size:0.78rem;color:#6B7280;margin-top:6px;">
+        Say the field and value, e.g. 'total 600, paid 500, UPI'
+      </div>
+      <div id="prodModalSpeechFeedback" style="display:none;margin-top:8px;font-size:0.85rem;line-height:1.4;"></div>
+    </div>
+
     <div class="form-row">
       <div class="form-group">
         <label class="form-label">Product Name *</label>
@@ -804,6 +1072,18 @@
   <div class="modal-box" style="max-width:450px;">
     <div class="modal-title" id="feedbackModalTitle">Add Customer Feedback</div>
     <input type="hidden" id="feedbackEditId" />
+
+    <div style="margin-bottom:14px;background:#F8F6FD;border:1.5px solid #D4CAF5;border-radius:10px;padding:12px;text-align:center;">
+      <button type="button" class="btn-speak-change" id="fbModalSpeakBtn"
+        style="background:linear-gradient(135deg, #5426A8, #7B52D3);color:#fff;border:none;border-radius:20px;padding:8px 18px;font-size:0.92rem;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;box-shadow:0 2px 6px rgba(84,38,168,0.25);">
+        <span>🎤 Speak a change</span>
+      </button>
+      <div style="font-size:0.78rem;color:#6B7280;margin-top:6px;">
+        Say the field and value, e.g. 'total 600, paid 500, UPI'
+      </div>
+      <div id="fbModalSpeechFeedback" style="display:none;margin-top:8px;font-size:0.85rem;line-height:1.4;"></div>
+    </div>
+
     <div class="form-row">
       <div class="form-group">
         <label class="form-label">Customer *</label>
@@ -845,6 +1125,13 @@
   <div class="modal-box" style="max-width:440px;text-align:center;">
     <div class="modal-title">🎙️ Ravo Voice AI</div>
     <p style="font-size:0.86rem;color:#6B7280;margin-bottom:14px;">Speak in English, Hindi, or Hinglish (e.g. <em>"Ramesh ne 5 kg rice liya 300 rupees paid"</em>)</p>
+    <div style="margin-bottom:12px;">
+      <select class="form-control" id="voiceSpeechLang" style="text-align:center;font-weight:600;background:#EDE9FB;border-color:#D4CAF5;color:#5426A8;">
+        <option value="en-IN">Speaking: English / Hinglish (en-IN)</option>
+        <option value="hi-IN">Speaking: हिंदी (hi-IN)</option>
+        <option value="gu-IN">Speaking: ગુજરાતી (gu-IN)</option>
+      </select>
+    </div>
     <div style="margin-bottom:16px;">
       <select class="form-control" id="voiceMode" style="text-align:center;font-weight:600;">
         <option value="sale">Record Sale</option>

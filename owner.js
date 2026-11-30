@@ -7,6 +7,9 @@
 (function () {
   'use strict';
 
+  // ── Voice History Expiration Limit (Hours) ─────────────────
+  const VOICE_HISTORY_HOURS = 24;
+
   // ── Route & Role Guard ────────────────────────────────────
   if (typeof Auth === 'undefined' || !Auth.requireAuth('owner')) {
     return;
@@ -97,8 +100,11 @@
       customers: labels.customerHistory || 'Customer History',
       inventory: labels.inventory || 'Inventory',
       payments: labels.payments || 'Payments',
-      feedback: labels.feedback || 'Feedback',
+      feedback: labels.feedback || 'Customer Feedback',
+      faq: labels.faq || 'FAQ',
+      voiceHistory: labels.voiceHistory || 'Voice History',
       reports: labels.reports || 'Daily Reports',
+      copilot: labels.copilot || 'Ask Ravo',
       team: labels.team || 'Staff & Invites'
     };
 
@@ -275,7 +281,10 @@
     else if (sec === 'inventory') renderInventory();
     else if (sec === 'payments') renderPayments();
     else if (sec === 'feedback') renderFeedback();
+    else if (sec === 'faq') { /* static accordion */ }
+    else if (sec === 'voiceHistory') renderVoiceHistory();
     else if (sec === 'reports') renderReportsView();
+    else if (sec === 'copilot') renderCopilotView();
     else if (sec === 'team') renderTeam();
   }
 
@@ -874,6 +883,8 @@
 
   // ── Product Modal (Add / Edit) ─────────────────────────────
   function openProductModal(id) {
+    if (typeof VoiceAI !== 'undefined' && VoiceAI.stopOneShot) VoiceAI.stopOneShot();
+    resetModalMicUI('productModal');
     $('productEditId').value = id || '';
     $('productModalTitle').textContent = id ? 'Edit Inventory Product' : 'Add New Inventory Product';
 
@@ -948,6 +959,8 @@
   }
 
   function closeProductModal() {
+    if (typeof VoiceAI !== 'undefined' && VoiceAI.stopOneShot) VoiceAI.stopOneShot();
+    resetModalMicUI('productModal');
     $('productModal').classList.remove('open');
   }
 
@@ -1302,6 +1315,8 @@
   }
 
   function openFeedbackModal(id) {
+    if (typeof VoiceAI !== 'undefined' && VoiceAI.stopOneShot) VoiceAI.stopOneShot();
+    resetModalMicUI('feedbackModal');
     $('feedbackEditId').value = id || '';
     $('feedbackModalTitle').textContent = id ? 'Edit Customer Feedback' : 'Add Customer Feedback';
     $('fbDate').value = today();
@@ -1362,6 +1377,8 @@
   }
 
   function closeFeedbackModal() {
+    if (typeof VoiceAI !== 'undefined' && VoiceAI.stopOneShot) VoiceAI.stopOneShot();
+    resetModalMicUI('feedbackModal');
     $('feedbackModal').classList.remove('open');
   }
 
@@ -1383,6 +1400,118 @@
     $('feedbackSaveBtn').addEventListener('click', saveFeedback);
     $('feedbackCancelBtn').addEventListener('click', closeFeedbackModal);
     $('feedbackModal').addEventListener('click', e => { if (e.target === $('feedbackModal')) closeFeedbackModal(); });
+  }
+
+  // ── Modal Single Voice Speak Buttons ──────────────────────
+  function resetModalMicUI(modalId) {
+    const modal = $(modalId);
+    if (!modal) return;
+    const btn = modal.querySelector('.btn-speak-change');
+    if (btn) {
+      btn.dataset.active = 'false';
+      btn.innerHTML = '<span>🎤 Speak a change</span>';
+      btn.style.background = 'linear-gradient(135deg, #5426A8, #7B52D3)';
+      btn.style.boxShadow = '0 2px 6px rgba(84,38,168,0.25)';
+    }
+    const feedback = modal.querySelector('[id$="SpeechFeedback"]');
+    if (feedback) {
+      feedback.style.display = 'none';
+      feedback.innerHTML = '';
+    }
+  }
+
+  function setupPanelSpeakButton(btnId, feedbackId, panelType) {
+    const btn = $(btnId);
+    const feedback = $(feedbackId);
+    if (!btn) return;
+
+    function resetBtn() {
+      btn.dataset.active = 'false';
+      btn.innerHTML = '<span>🎤 Speak a change</span>';
+      btn.style.background = 'linear-gradient(135deg, #5426A8, #7B52D3)';
+      btn.style.boxShadow = '0 2px 6px rgba(84,38,168,0.25)';
+    }
+
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+
+      if (btn.dataset.active === 'true') {
+        if (typeof VoiceAI !== 'undefined' && VoiceAI.stopOneShot) VoiceAI.stopOneShot();
+        resetBtn();
+        return;
+      }
+
+      if (typeof VoiceAI !== 'undefined' && VoiceAI.stopOneShot) VoiceAI.stopOneShot();
+
+      if (typeof VoiceAI === 'undefined' || !VoiceAI.isSupported()) {
+        if (feedback) {
+          feedback.style.display = 'block';
+          feedback.innerHTML = '<span style="color:#B45309;">Voice not supported in this browser.</span>';
+        }
+        return;
+      }
+
+      const activeSpeechLang = (typeof VoiceAI !== 'undefined' && VoiceAI.getSpeechLang)
+        ? VoiceAI.getSpeechLang()
+        : (localStorage.getItem('ravo_speech_lang') || 'en-IN');
+
+      VoiceAI.listenOnce({
+        lang: activeSpeechLang,
+        onStart: () => {
+          btn.dataset.active = 'true';
+          btn.innerHTML = '<span>⏳ Listening…</span>';
+          btn.style.background = '#7B52D3';
+          btn.style.boxShadow = '0 0 10px #7B52D3';
+          if (feedback) {
+            feedback.style.display = 'block';
+            feedback.innerHTML = '<span style="color:#5426A8;font-weight:600;">🎙️ Listening… Speak your changes</span>';
+          }
+        },
+        onResult: (heard) => {
+          resetBtn();
+          const res = (typeof VoiceAI !== 'undefined' && VoiceAI.applySpokenChanges)
+            ? VoiceAI.applySpokenChanges(panelType, heard)
+            : { updated: [], skipped: [heard] };
+
+          if (feedback) {
+            feedback.style.display = 'block';
+            let msgHtml = `<div style="color:#3A1878;font-weight:600;margin-bottom:2px;">Heard: "${heard}"</div>`;
+            if (res.updated && res.updated.length > 0) {
+              msgHtml += `<div style="color:#15803D;font-weight:700;">✓ Updated: ${res.updated.join(', ')}</div>`;
+            }
+            if (res.skipped && res.skipped.length > 0) {
+              const skippedStr = res.skipped.join('", "');
+              msgHtml += `<div style="color:#B45309;font-size:0.8rem;margin-top:2px;">Not understood: "${skippedStr}". Say the field name, e.g. 'total 600'.</div>`;
+            }
+            if ((!res.updated || res.updated.length === 0) && (!res.skipped || res.skipped.length === 0)) {
+              msgHtml += `<div style="color:#B45309;font-weight:600;margin-top:2px;">Nothing understood. Say the field name, e.g. 'total 600'.</div>`;
+            }
+            feedback.innerHTML = msgHtml;
+          }
+        },
+        onError: (event) => {
+          resetBtn();
+          if (feedback) {
+            feedback.style.display = 'block';
+            if (event.error === 'not-allowed' || event.error === 'network' || event.error === 'audio-capture') {
+              feedback.innerHTML = `<span style="color:#B45309;">Mic ${event.error}.</span>`;
+            } else if (event.error === 'no-speech') {
+              feedback.innerHTML = '<span style="color:#B45309;">No speech detected. Tap mic to try again.</span>';
+            } else {
+              feedback.innerHTML = `<span style="color:#B45309;">Error: ${event.error || 'speech failed'}</span>`;
+            }
+          }
+        },
+        onEnd: () => {
+          resetBtn();
+        }
+      }, activeSpeechLang);
+    });
+  }
+
+  function setupModalMicButtons() {
+    setupPanelSpeakButton('prodModalSpeakBtn', 'prodModalSpeechFeedback', 'productModal');
+    setupPanelSpeakButton('fbModalSpeakBtn', 'fbModalSpeechFeedback', 'feedbackModal');
   }
 
   // ══════════════════════════════════════════════════════════
@@ -1615,6 +1744,172 @@ _Generated by Ravo Voice-First Business App_`;
   }
 
   // ══════════════════════════════════════════════════════════
+  // VOICE HISTORY (Text only, auto-deleted after 24 hours)
+  // ══════════════════════════════════════════════════════════
+  function cleanOldVoiceHistory() {
+    if (!AppData.voiceHistory || !Array.isArray(AppData.voiceHistory)) {
+      AppData.voiceHistory = [];
+      return;
+    }
+    const cutoff = Date.now() - (VOICE_HISTORY_HOURS * 3600 * 1000);
+    const initialLen = AppData.voiceHistory.length;
+    AppData.voiceHistory = AppData.voiceHistory.filter(entry => {
+      if (!entry || !entry.time) return false;
+      const t = new Date(entry.time).getTime();
+      return !isNaN(t) && t >= cutoff;
+    });
+    if (AppData.voiceHistory.length !== initialLen) {
+      AppData.saveData();
+    }
+  }
+
+  function isExtractedUsable(extracted, mode) {
+    if (!extracted) return false;
+    if (mode === 'sale') {
+      return (extracted.total > 0 || extracted.paid > 0 || (extracted.product && extracted.product !== 'General Store Item') || (extracted.customer && extracted.customer !== 'Walk-in Customer'));
+    }
+    if (mode === 'stock') {
+      return (extracted.qty > 0 || (extracted.product && extracted.product !== 'General'));
+    }
+    if (mode === 'payment') {
+      return (extracted.paid > 0 || !!extracted.customer);
+    }
+    if (mode === 'feedback') {
+      return (!!extracted.comment && extracted.comment.trim().length > 0);
+    }
+    return true;
+  }
+
+  function logVoiceHistory(mode, transcript, status, summary, lang) {
+    if (!transcript || !transcript.trim()) return null;
+    if (!AppData.voiceHistory || !Array.isArray(AppData.voiceHistory)) {
+      AppData.voiceHistory = [];
+    }
+    cleanOldVoiceHistory();
+
+    const entryLang = lang || (typeof VoiceAI !== 'undefined' && VoiceAI.getSpeechLang ? VoiceAI.getSpeechLang() : 'en-IN');
+    const entry = {
+      id: genId('vh'),
+      time: new Date().toISOString(),
+      mode: mode || 'sale',
+      lang: entryLang,
+      transcript: transcript.trim(),
+      status: status || 'saved', // 'saved' | 'cancelled' | 'no-match'
+      summary: summary || ''
+    };
+
+    AppData.voiceHistory.unshift(entry);
+    AppData.saveData();
+    return entry;
+  }
+
+  function clearVoiceHistory() {
+    if (confirmDialog('Are you sure you want to clear your entire voice history? This cannot be undone.')) {
+      AppData.voiceHistory = [];
+      AppData.saveData();
+      renderVoiceHistory();
+      showToast('Voice history cleared.', 'info');
+    }
+  }
+
+  function useVoiceHistoryAgain(id) {
+    cleanOldVoiceHistory();
+    const entry = (AppData.voiceHistory || []).find(e => e.id === id);
+    if (!entry || !entry.transcript) {
+      showToast('Voice history entry not found.', 'error');
+      return;
+    }
+
+    if (entry.mode === 'copilot') {
+      const copilotLink = qs('.sidebar-nav a[data-section="copilot"]');
+      if (copilotLink) copilotLink.click();
+      const input = $('copilotInput');
+      if (input) input.value = entry.transcript;
+      handleCopilotQuery(entry.transcript);
+      return;
+    }
+
+    const mode = entry.mode || 'sale';
+    const norm = (typeof VoiceAI !== 'undefined' && VoiceAI.normalizeTranscript)
+      ? VoiceAI.normalizeTranscript(entry.transcript)
+      : entry.transcript;
+    const extracted = VoiceAI.extractEntities(norm, mode);
+    extracted._transcript = entry.transcript;
+    extracted._normalizedTranscript = norm;
+    extracted._simulated = true;
+    extracted._lang = entry.lang;
+
+    VoiceAI.showConfirmation(extracted, mode, function (confirmedData) {
+      handleVoiceConfirmed(mode, confirmedData);
+    }, function () {
+      logVoiceHistory(mode, entry.transcript, 'cancelled', 'Confirmation cancelled by user', entry.lang);
+      showToast('Voice input cancelled.', 'info');
+    });
+  }
+
+  function renderVoiceHistory() {
+    cleanOldVoiceHistory();
+    const tbody = $('voiceHistoryTableBody');
+    if (!tbody) return;
+
+    const list = AppData.voiceHistory || [];
+    if (list.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="6" style="text-align:center;color:#6B7280;padding:2rem;">
+            <em>No voice history recorded in the last 24 hours. Speak into the mic to start!</em>
+          </td>
+        </tr>
+      `;
+      return;
+    }
+
+    tbody.innerHTML = list.map(entry => {
+      const modeLabels = {
+        sale: '🛒 Sale',
+        stock: '📥 Stock',
+        payment: '💰 Payment',
+        feedback: '⭐ Feedback',
+        copilot: '🧠 Copilot'
+      };
+      const modeLabel = modeLabels[entry.mode] || entry.mode;
+
+      let statusBadge = '<span class="badge badge-green">✓ Saved</span>';
+      if (entry.status === 'cancelled') {
+        statusBadge = '<span class="badge badge-orange">✕ Cancelled</span>';
+      } else if (entry.status === 'no-match') {
+        statusBadge = '<span class="badge badge-red">⚠️ No Match</span>';
+      }
+
+      const timeStr = entry.time ? new Date(entry.time).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—';
+      const dateStr = entry.time ? new Date(entry.time).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '';
+
+      return `
+        <tr>
+          <td>
+            <div style="font-weight:600;color:#1F2937;">${timeStr}</div>
+            <div style="font-size:0.72rem;color:#6B7280;">${dateStr}</div>
+          </td>
+          <td><span class="badge badge-purple">${modeLabel}</span></td>
+          <td style="max-width:240px;word-break:break-word;">
+            <div style="font-weight:600;color:#351573;">"${entry.transcript || '—'}"</div>
+            <div style="font-size:0.72rem;color:#7B52D3;margin-top:2px;">Lang: ${entry.lang || 'en-IN'}</div>
+          </td>
+          <td>${statusBadge}</td>
+          <td style="max-width:220px;word-break:break-word;font-size:0.86rem;color:#374151;">
+            ${entry.summary || '—'}
+          </td>
+          <td>
+            <button class="btn btn-secondary btn-sm" onclick="OwnerDash.useVoiceHistoryAgain('${entry.id}')" title="Re-run entity extraction on this transcript" style="font-size:0.78rem;padding:5px 10px;">
+              🔄 Use again
+            </button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  // ══════════════════════════════════════════════════════════
   // VOICE AI INTEGRATION (Mic FAB & Confirmation Card)
   // ══════════════════════════════════════════════════════════
   function setupVoice() {
@@ -1626,8 +1921,28 @@ _Generated by Ravo Voice-First Business App_`;
     const voiceCancelBtn = $('voiceCancelBtn');
     const voiceMode = $('voiceMode');
 
+    const voiceSpeechLang = $('voiceSpeechLang');
+    if (voiceSpeechLang) {
+      const savedLang = (typeof VoiceAI !== 'undefined' && VoiceAI.getSpeechLang)
+        ? VoiceAI.getSpeechLang()
+        : (localStorage.getItem('ravo_speech_lang') || 'en-IN');
+      voiceSpeechLang.value = savedLang;
+      voiceSpeechLang.addEventListener('change', () => {
+        if (typeof VoiceAI !== 'undefined' && VoiceAI.setSpeechLang) {
+          VoiceAI.setSpeechLang(voiceSpeechLang.value);
+        } else {
+          try { localStorage.setItem('ravo_speech_lang', voiceSpeechLang.value); } catch (_) {}
+        }
+      });
+    }
+
     micFab.addEventListener('click', () => {
       voiceModal.classList.add('open');
+      if (voiceSpeechLang) {
+        voiceSpeechLang.value = (typeof VoiceAI !== 'undefined' && VoiceAI.getSpeechLang)
+          ? VoiceAI.getSpeechLang()
+          : (localStorage.getItem('ravo_speech_lang') || 'en-IN');
+      }
       voiceStatus.textContent = 'Ready. Click mic or choose a preset speech sample.';
       renderVoicePresets(voiceMode.value);
     });
@@ -1666,6 +1981,8 @@ _Generated by Ravo Voice-First Business App_`;
       micFab.classList.add('listening');
       voiceStartBtn.classList.add('listening');
 
+      const chosenSpeechLang = voiceSpeechLang ? voiceSpeechLang.value : ((typeof VoiceAI !== 'undefined' && VoiceAI.getSpeechLang) ? VoiceAI.getSpeechLang() : 'en-IN');
+
       VoiceAI.start(mode, function (extracted, transcript, isFinal) {
         if (!isFinal) {
           if (transcript) voiceTranscript.textContent = `"${transcript}"`;
@@ -1683,16 +2000,25 @@ _Generated by Ravo Voice-First Business App_`;
         if (extracted && !extracted._error) {
           closeVoiceModal();
 
+          const usable = isExtractedUsable(extracted, mode);
+          if (!usable) {
+            logVoiceHistory(mode, transcript, 'no-match', 'Could not extract usable business details from speech', chosenSpeechLang);
+          }
+
           VoiceAI.showConfirmation(extracted, mode, function (confirmedData) {
             handleVoiceConfirmed(mode, confirmedData);
           }, function () {
+            logVoiceHistory(mode, transcript, 'cancelled', 'Confirmation cancelled by user', chosenSpeechLang);
             showToast('Voice input cancelled.', 'info');
           });
         } else if (extracted && extracted._error) {
+          logVoiceHistory(mode, transcript, 'no-match', extracted._error, chosenSpeechLang);
           voiceStatus.textContent = '❌ ' + extracted._error;
           showToast(extracted._error, 'error');
+        } else if (transcript) {
+          logVoiceHistory(mode, transcript, 'no-match', 'No business details recognized', chosenSpeechLang);
         }
-      });
+      }, chosenSpeechLang);
     });
   }
 
@@ -1720,13 +2046,16 @@ _Generated by Ravo Voice-First Business App_`;
 
     setTimeout(() => {
       $('voiceModal').classList.remove('open');
-      const extracted = VoiceAI.extractEntities(p.text, mode);
+      const normText = (typeof VoiceAI !== 'undefined' && VoiceAI.normalizeTranscript) ? VoiceAI.normalizeTranscript(p.text) : p.text;
+      const extracted = VoiceAI.extractEntities(normText, mode);
       extracted._transcript = p.text;
+      extracted._normalizedTranscript = normText;
       extracted._simulated = true;
 
       VoiceAI.showConfirmation(extracted, mode, function (confirmedData) {
         handleVoiceConfirmed(mode, confirmedData);
       }, function () {
+        logVoiceHistory(mode, p.text, 'cancelled', 'Confirmation cancelled by user');
         showToast('Voice input cancelled.', 'info');
       });
     }, 300);
@@ -1791,7 +2120,7 @@ _Generated by Ravo Voice-First Business App_`;
         discount: 0,
         total,
         paidAmount: paid,
-        paymentMode: paid >= total ? 'cash' : (paid > 0 ? 'partial' : 'credit'),
+        paymentMode: (paid === 0) ? 'credit' : confirmed.paymentMode,
         outstanding,
         stockDeducted: true,
         worker: currentUser ? currentUser.id : 'u1',
@@ -1813,7 +2142,7 @@ _Generated by Ravo Voice-First Business App_`;
           customerId: cust.id,
           saleId: sale.id,
           amount: paid,
-          mode: sale.paymentMode === 'credit' ? 'cash' : sale.paymentMode,
+          mode: sale.paymentMode,
           note: 'Voice sale upfront payment',
           collectedBy: currentUser ? currentUser.id : 'u1'
         });
@@ -1821,6 +2150,10 @@ _Generated by Ravo Voice-First Business App_`;
 
       cust.outstanding = AppData.calculateOutstanding(cust.id);
       AppData.addAuditEntry('VOICE_SALE', `Voice Sale recorded: ${cust.name}, ${qty} ${unit} of ${saleItem.name}. Total: ${inr(total)}, Paid: ${inr(paid)}`);
+
+      const saleSummary = `Sale: ${cust.name}, ${qty} ${unit} ${saleItem.name}, ${inr(total)}${paid > 0 ? ' (Paid ' + inr(paid) + ')' : ''}`;
+      logVoiceHistory('sale', confirmed._transcript || '', 'saved', saleSummary, confirmed._lang);
+
       AppData.saveData();
 
       // Readout confirmation aloud via TTS
@@ -1842,6 +2175,10 @@ _Generated by Ravo Voice-First Business App_`;
         const baseQty = AppData.convertUnit ? AppData.convertUnit(qty, unit, inv.unit) : qty;
         inv.quantity = Math.round((inv.quantity + baseQty) * 1000) / 1000;
         AppData.addAuditEntry('STOCK_IN_VOICE', `Voice Stock: Added ${qty} ${unit} to ${inv.name} from ${confirmed.vendor || 'Supplier'}`);
+
+        const stockSummary = `Stock In: ${qty} ${unit} of ${inv.name} from ${confirmed.vendor || 'Supplier'}`;
+        logVoiceHistory('stock', confirmed._transcript || '', 'saved', stockSummary, confirmed._lang);
+
         AppData.saveData();
         renderInventory();
         renderOverview();
@@ -1870,6 +2207,9 @@ _Generated by Ravo Voice-First Business App_`;
       }, 250);
       showToast(`Pre-filled payment of ${inr(amount)} for ${cust.name}.`, 'info');
 
+      const paymentSummary = `Payment: ${cust.name}, ${inr(amount)}`;
+      logVoiceHistory('payment', confirmed._transcript || '', 'saved', paymentSummary, confirmed._lang);
+
     } else if (mode === 'feedback') {
       const custName = (confirmed.customer || '').toLowerCase().trim();
       const cust = (AppData.customers || []).find(c => c.name.toLowerCase().includes(custName)) || AppData.customers[0];
@@ -1885,11 +2225,907 @@ _Generated by Ravo Voice-First Business App_`;
           resolved: false
         });
         AppData.addAuditEntry('FEEDBACK_VOICE', `Voice feedback recorded from ${cust.name}.`);
+
+        const fbSummary = `Feedback: ${cust.name}, ${confirmed.rating || 5} Stars, "${confirmed.comment || ''}"`;
+        logVoiceHistory('feedback', confirmed._transcript || '', 'saved', fbSummary, confirmed._lang);
+
         AppData.saveData();
         renderFeedback();
         showToast('Customer feedback recorded via voice!', 'success');
       }
     }
+  }
+
+  // ══════════════════════════════════════════════════════════
+  // SECTION: ASK RAVO — BUSINESS COPILOT & SMART RESTOCK
+  // ══════════════════════════════════════════════════════════
+  let _copilotMuted = (typeof localStorage !== 'undefined' && localStorage.getItem('ravo_copilot_muted') === 'true');
+  let _copilotLastSummary = '';
+
+  function updateCopilotDemoUI() {
+    const hasDemo = (AppData.sales || []).some(s => s.demo);
+    const badge = $('copilotDemoBadge');
+    const loadBtn = $('copilotLoadDemoBtn');
+    const removeBtn = $('copilotRemoveDemoBtn');
+
+    if (badge) badge.style.display = hasDemo ? 'inline-block' : 'none';
+    if (loadBtn) loadBtn.style.display = hasDemo ? 'none' : 'inline-block';
+    if (removeBtn) removeBtn.style.display = hasDemo ? 'inline-block' : 'none';
+  }
+
+  function getRestockInsights() {
+    const now = new Date();
+    const cutoffTime = now.getTime() - (14 * 24 * 60 * 60 * 1000);
+    const cutoffStr = new Date(cutoffTime).toISOString().slice(0, 10);
+
+    const salesLast14 = (AppData.sales || []).filter(s => {
+      if (!s.date) return false;
+      return s.date >= cutoffStr;
+    });
+
+    return (AppData.inventory || []).map(inv => {
+      let totalSoldBase = 0;
+      let salesCount = 0;
+
+      salesLast14.forEach(sale => {
+        (sale.items || []).forEach(it => {
+          const itInvId = it.inventoryId || it.id;
+          const itName = (it.name || '').toLowerCase().trim();
+          const matches = (itInvId && itInvId === inv.id) || (itName && itName === inv.name.toLowerCase().trim());
+          if (matches) {
+            salesCount++;
+            const qty = Number(it.qty) || 0;
+            const itUnit = it.unit || inv.unit;
+            const baseQty = (typeof AppData.convertUnit === 'function')
+              ? AppData.convertUnit(qty, itUnit, inv.unit)
+              : qty;
+            totalSoldBase += baseQty;
+          }
+        });
+      });
+
+      const hasHistory = salesCount > 0 && totalSoldBase > 0;
+      const averageDaily = hasHistory ? (Math.round((totalSoldBase / 14) * 100) / 100) : 0;
+      const currentStock = Number(inv.quantity) || 0;
+      let daysLeft = null;
+      let suggestedQty = 0;
+      let urgent = false;
+
+      if (hasHistory && averageDaily > 0) {
+        daysLeft = Math.round((currentStock / averageDaily) * 10) / 10;
+        suggestedQty = Math.max(0, Math.ceil(averageDaily * 14 - currentStock));
+        urgent = daysLeft < 7;
+      } else if (currentStock <= (Number(inv.minStock) || 5)) {
+        suggestedQty = Math.max(0, (Number(inv.minStock) || 10) * 2 - currentStock);
+        urgent = currentStock <= 0 || currentStock <= (Number(inv.minStock) || 5);
+      }
+
+      const vendor = (AppData.vendors || []).find(v => v.id === inv.vendorId || v.name === inv.vendorId || v.name === inv.supplier) || null;
+      const vendorName = vendor ? vendor.name : (inv.supplier || 'Primary Supplier');
+      const vendorPhone = (vendor && vendor.phone) ? vendor.phone.replace(/[^0-9]/g, '') : '';
+      const estimatedCost = Math.round(suggestedQty * (Number(inv.buyPrice) || 0));
+
+      const msg = `Hi ${vendorName}, restock order for ${inv.name}: ${suggestedQty} ${inv.unit}. Current stock is ${currentStock} ${inv.unit}. Please confirm dispatch date.`;
+      const waUrl = vendorPhone ? `https://wa.me/${vendorPhone}?text=${encodeURIComponent(msg)}` : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+
+      return {
+        id: inv.id,
+        name: inv.name,
+        currentStock,
+        unit: inv.unit,
+        minStock: inv.minStock || 5,
+        buyPrice: inv.buyPrice || 0,
+        sellPrice: inv.sellPrice || 0,
+        totalSoldBase: Math.round(totalSoldBase * 100) / 100,
+        salesCount,
+        hasHistory,
+        averageDaily,
+        daysLeft,
+        suggestedQty,
+        urgent,
+        vendorName,
+        vendorPhone,
+        estimatedCost,
+        waUrl
+      };
+    });
+  }
+
+  function loadDemoSales() {
+    if ((AppData.sales || []).some(s => s.demo)) {
+      showToast('Demo sales are already loaded.', 'info');
+      return;
+    }
+
+    const demoProducts = [
+      { id: 'i1', name: 'Wheat Flour (Atta)', unit: 'kg', price: 38, cost: 30 },
+      { id: 'i2', name: 'Basmati Rice', unit: 'kg', price: 100, cost: 78 },
+      { id: 'i3', name: 'Sugar', unit: 'kg', price: 48, cost: 40 },
+      { id: 'i4', name: 'Toor Dal (Arhar)', unit: 'kg', price: 140, cost: 115 },
+      { id: 'i6', name: 'Groundnut Oil', unit: 'litre', price: 190, cost: 160 }
+    ];
+
+    const demoCusts = (AppData.customers && AppData.customers.length >= 2)
+      ? AppData.customers.slice(0, 4)
+      : [{ id: 'c1', name: 'Ramesh Sharma' }, { id: 'c2', name: 'Priya Patel' }];
+
+    const now = Date.now();
+    const createdSales = [];
+
+    // Create 2 sales per day for each of the last 14 days (days 13 down to 0)
+    for (let day = 13; day >= 0; day--) {
+      const saleDate = new Date(now - day * 86400000).toISOString().slice(0, 10);
+
+      // Sale 1 of the day
+      const prod1 = demoProducts[day % demoProducts.length];
+      const qty1 = 5 + (day % 4) * 2;
+      const total1 = qty1 * prod1.price;
+      const paid1 = (day % 3 === 0) ? Math.floor(total1 * 0.7) : total1;
+      const cust1 = demoCusts[day % demoCusts.length];
+
+      const s1 = {
+        id: genId('demo_sale'),
+        date: saleDate,
+        customerId: cust1.id,
+        items: [
+          { inventoryId: prod1.id, name: prod1.name, qty: qty1, unit: prod1.unit, price: prod1.price, total: total1 }
+        ],
+        subtotal: total1,
+        discount: 0,
+        total: total1,
+        paidAmount: paid1,
+        paymentMode: (day % 2 === 0) ? 'upi' : 'cash',
+        outstanding: Math.max(0, total1 - paid1),
+        stockDeducted: true,
+        demo: true,
+        worker: 'u2',
+        note: 'Simulated 14-day demo sale'
+      };
+
+      // Sale 2 of the day
+      const prod2 = demoProducts[(day + 2) % demoProducts.length];
+      const qty2 = 3 + (day % 3);
+      const total2 = qty2 * prod2.price;
+      const paid2 = total2;
+      const cust2 = demoCusts[(day + 1) % demoCusts.length];
+
+      const s2 = {
+        id: genId('demo_sale'),
+        date: saleDate,
+        customerId: cust2.id,
+        items: [
+          { inventoryId: prod2.id, name: prod2.name, qty: qty2, unit: prod2.unit, price: prod2.price, total: total2 }
+        ],
+        subtotal: total2,
+        discount: 0,
+        total: total2,
+        paidAmount: paid2,
+        paymentMode: 'cash',
+        outstanding: 0,
+        stockDeducted: true,
+        demo: true,
+        worker: 'u1',
+        note: 'Simulated 14-day demo sale'
+      };
+
+      createdSales.push(s1, s2);
+
+      // Deduct stock from inventory
+      [ { prod: prod1, qty: qty1 }, { prod: prod2, qty: qty2 } ].forEach(({ prod, qty }) => {
+        const inv = (AppData.inventory || []).find(i => i.id === prod.id || i.name.toLowerCase() === prod.name.toLowerCase());
+        if (inv) {
+          const baseQty = (typeof AppData.convertUnit === 'function')
+            ? AppData.convertUnit(qty, prod.unit, inv.unit)
+            : qty;
+          inv.quantity = Math.max(0, Math.round((inv.quantity - baseQty) * 100) / 100);
+        }
+      });
+    }
+
+    AppData.sales = (AppData.sales || []).concat(createdSales);
+    AppData.addAuditEntry('DEMO_SALES_LOADED', `Loaded ${createdSales.length} realistic demo sales across the last 14 days.`);
+    AppData.saveData();
+
+    showToast(`Loaded ${createdSales.length} demo sales for the last 14 days!`, 'success');
+    updateCopilotDemoUI();
+    renderOverview();
+    renderInventory();
+    if (getCurrentSection() === 'copilot') {
+      renderCopilotView();
+    }
+  }
+
+  function removeDemoSales() {
+    const demoSales = (AppData.sales || []).filter(s => s.demo);
+    if (demoSales.length === 0) {
+      showToast('No demo sales found to remove.', 'info');
+      return;
+    }
+
+    // Restore inventory stock
+    demoSales.forEach(sale => {
+      (sale.items || []).forEach(it => {
+        const inv = (AppData.inventory || []).find(i => i.id === it.inventoryId || i.name.toLowerCase() === (it.name || '').toLowerCase());
+        if (inv) {
+          const baseQty = (typeof AppData.convertUnit === 'function')
+            ? AppData.convertUnit(it.qty, it.unit, inv.unit)
+            : it.qty;
+          inv.quantity = Math.round((inv.quantity + baseQty) * 100) / 100;
+        }
+      });
+    });
+
+    AppData.sales = (AppData.sales || []).filter(s => !s.demo);
+    AppData.addAuditEntry('DEMO_SALES_REMOVED', `Removed ${demoSales.length} demo sales and restored inventory levels.`);
+    AppData.saveData();
+
+    showToast(`Removed ${demoSales.length} demo sales and restored inventory stock.`, 'success');
+    updateCopilotDemoUI();
+    renderOverview();
+    renderInventory();
+    if (getCurrentSection() === 'copilot') {
+      renderCopilotView();
+    }
+  }
+
+  function renderCopilotView() {
+    updateCopilotDemoUI();
+  }
+
+  function handleCopilotQuery(rawQuery) {
+    if (!rawQuery || !rawQuery.trim()) return;
+    const query = rawQuery.trim();
+    const q = query.toLowerCase();
+    const norm = (typeof VoiceAI !== 'undefined' && VoiceAI.normalizeTranscript)
+      ? VoiceAI.normalizeTranscript(query).toLowerCase()
+      : q;
+
+    const answerCard = $('copilotAnswerCard');
+    const answerBody = $('copilotAnswerBody');
+    if (!answerCard || !answerBody) return;
+
+    let html = '';
+    let spokenSummary = '';
+
+    // Intent A: Top Seller
+    const isTopSeller = /(top seller|best seller|best selling|most sold|highest selling|sabse [zj]yada kya bika|kya sabse [zj]yada bika|kya bika|sau thi vadhu|vadhare vechayelu|vadhu vechan)/i.test(q)
+      || /(top seller|best seller|jyada bika|zyada bika)/i.test(norm);
+
+    // Intent B: What to Reorder
+    const isReorder = /(what to reorder|what should i reorder|reorder|smart restock|what to buy|purchase order|order karna|maal order|mangwana|maal mangvavo|shu order)/i.test(q)
+      || /(reorder|restock)/i.test(norm);
+
+    // Intent C: Stock-out Date (When will X run out)
+    const isStockOut = /(khatam hoga|kab tak chalega|kitne din|run out|stock out|finish|last|patashe|puru thashe|kyare)/i.test(q)
+      || /(khatam|run out)/i.test(norm);
+
+    // Intent D: Low Stock List
+    const isLowStock = /(low stock|out of stock|running low|items low|minimum stock|kam stock|stock kam|ochho stock)/i.test(q)
+      || /(low stock|kam stock)/i.test(norm);
+
+    // Intent E: Who Owes Money (Outstanding)
+    const isWhoOwes = /(who owes|owes money|outstanding|due payment|pending payment|kisne paise dene|kiske paise baaki|kiska udhar|udhari|udhar|koni baaki|debtor)/i.test(q)
+      || /(who owes|udhar|udhari)/i.test(norm);
+
+    // Intent F: Today's Collection & Sales
+    const isTodaySales = /(collection|bikri|today'?s sales|today sales|kitna bika|kitne paise aaye|aaj ka sale|aaj nu collection|aaje ketlu vechan)/i.test(q)
+      || /(today'?s collection|today'?s sales)/i.test(norm);
+
+    // Intent G: Profit Today
+    const isProfit = /(profit|munafa|faydo|margin|profit today|today'?s profit|kamai)/i.test(q)
+      || /(profit|munafa)/i.test(norm);
+
+    if (isTopSeller) {
+      // 1. Check today's sales
+      const todayStr = today();
+      let salesList = (AppData.sales || []).filter(s => s.date === todayStr);
+      let periodLabel = "Today";
+
+      if (salesList.length === 0) {
+        // Fallback to last 7 days
+        const sevenDaysAgoStr = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+        salesList = (AppData.sales || []).filter(s => s.date && s.date >= sevenDaysAgoStr);
+        periodLabel = "Last 7 Days (None recorded today)";
+      }
+
+      if (salesList.length === 0) {
+        html = `
+          <div style="padding:10px 0;">
+            <div style="font-weight:700;color:#5426A8;font-size:1.05rem;margin-bottom:6px;">🏆 Top Seller Analysis</div>
+            <p style="color:#6B7280;margin:0;">No sales transactions found for today or the last 7 days.</p>
+          </div>
+        `;
+        spokenSummary = "No sales recorded today or in the last 7 days.";
+      } else {
+        // Aggregate by product
+        const prodMap = {};
+        salesList.forEach(sale => {
+          (sale.items || []).forEach(it => {
+            const id = it.inventoryId || it.name;
+            if (!prodMap[id]) {
+              prodMap[id] = { name: it.name, qty: 0, unit: it.unit || 'units', revenue: 0, count: 0 };
+            }
+            prodMap[id].qty += Number(it.qty) || 0;
+            prodMap[id].revenue += Number(it.total) || 0;
+            prodMap[id].count++;
+          });
+        });
+
+        const sortedProds = Object.values(prodMap).sort((a, b) => b.qty - a.qty);
+        const top = sortedProds[0];
+
+        html = `
+          <div style="padding:4px 0;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+              <div style="font-weight:700;color:#5426A8;font-size:1.1rem;">🏆 Top Selling Products</div>
+              <span class="badge badge-purple">${periodLabel}</span>
+            </div>
+            <div style="background:#F8F6FD;border:1.5px solid #EDE8F7;border-radius:12px;padding:16px;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+              <div>
+                <div style="font-size:0.8rem;font-weight:700;color:#7B52D3;text-transform:uppercase;">#1 Best Seller</div>
+                <div style="font-size:1.3rem;font-weight:800;color:#5426A8;margin:2px 0;">${top.name}</div>
+                <div style="font-size:0.9rem;color:#4B5563;">Sold: <strong>${top.qty} ${top.unit}</strong> across ${top.count} transactions</div>
+              </div>
+              <div style="text-align:right;">
+                <div style="font-size:0.8rem;color:#6B7280;">Total Revenue</div>
+                <div style="font-size:1.35rem;font-weight:800;color:#059669;">${inr(top.revenue)}</div>
+              </div>
+            </div>
+            ${sortedProds.length > 1 ? `
+              <div style="font-size:0.88rem;font-weight:700;color:#374151;margin-bottom:8px;">Other Popular Items:</div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:10px;">
+                ${sortedProds.slice(1, 4).map((p, idx) => `
+                  <div style="background:#fff;border:1px solid #EDE8F7;border-radius:8px;padding:10px 14px;">
+                    <div style="font-weight:600;color:#1F2937;">#${idx + 2} ${p.name}</div>
+                    <div style="font-size:0.82rem;color:#6B7280;margin-top:2px;">${p.qty} ${p.unit} • ${inr(p.revenue)}</div>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+          </div>
+        `;
+        spokenSummary = `The top selling item for ${periodLabel.toLowerCase()} is ${top.name}, with ${top.qty} ${top.unit} sold generating ${inr(top.revenue)} in revenue.`;
+      }
+
+    } else if (isReorder) {
+      const insights = getRestockInsights();
+      const needsReorder = insights.filter(i => i.suggestedQty > 0 || i.urgent).sort((a, b) => (a.daysLeft || 0) - (b.daysLeft || 0));
+
+      if (needsReorder.length === 0) {
+        html = `
+          <div style="padding:10px 0;">
+            <div style="font-weight:700;color:#059669;font-size:1.1rem;margin-bottom:6px;">✅ Healthy Stock Levels</div>
+            <p style="color:#4B5563;margin:0;">Based on sales over the last 14 days, all products have adequate stock to meet ongoing demand. No urgent reorders required.</p>
+          </div>
+        `;
+        spokenSummary = "Your stock levels are healthy. No items require urgent reordering based on the last 14 days of sales.";
+      } else {
+        html = `
+          <div style="padding:4px 0;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+              <div style="font-weight:700;color:#5426A8;font-size:1.1rem;">📦 Smart Restock Recommendations</div>
+              <span class="badge badge-purple">${needsReorder.length} Items to Reorder</span>
+            </div>
+            <p style="font-size:0.86rem;color:#6B7280;margin-bottom:14px;">
+              Computed from 14-day average daily sales velocity and current inventory on hand.
+            </p>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(280px, 1fr));gap:14px;">
+              ${needsReorder.map(item => `
+                <div style="background:#fff;border:1.5px solid ${item.urgent ? '#FCA5A5' : '#EDE8F7'};border-radius:12px;padding:16px;box-shadow:0 2px 6px rgba(84,38,168,0.04);position:relative;">
+                  <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px;">
+                    <div>
+                      <div style="font-weight:700;color:#5426A8;font-size:1rem;">${item.name}</div>
+                      <div style="font-size:0.8rem;color:#6B7280;">Supplier: ${item.vendorName}</div>
+                    </div>
+                    ${item.urgent
+                      ? `<span class="badge badge-red" style="font-weight:700;">⚠️ Urgent (${item.daysLeft != null ? item.daysLeft + ' days' : 'Low'})</span>`
+                      : `<span class="badge badge-orange">${item.daysLeft != null ? item.daysLeft + ' days left' : 'Reorder'}</span>`}
+                  </div>
+                  <div style="background:#F8F6FD;border-radius:8px;padding:10px;margin:10px 0;font-size:0.85rem;display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                    <div>Current Stock: <strong>${item.currentStock} ${item.unit}</strong></div>
+                    <div>Daily Sales: <strong>${item.hasHistory ? item.averageDaily + ' ' + item.unit + '/day' : 'Not enough history'}</strong></div>
+                    <div>Suggested Qty: <strong style="color:#5426A8;">+${item.suggestedQty} ${item.unit}</strong></div>
+                    <div>Est. Cost: <strong>${inr(item.estimatedCost)}</strong></div>
+                  </div>
+                  <a href="${item.waUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-success btn-sm" style="display:flex;align-items:center;justify-content:center;gap:6px;width:100%;margin-top:8px;text-decoration:none;">
+                    💬 Message ${item.vendorName} on WhatsApp
+                  </a>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+        spokenSummary = `Based on your sales, you should reorder ${needsReorder.length} items. Most urgent is ${needsReorder[0].name} with ${needsReorder[0].daysLeft != null ? needsReorder[0].daysLeft + ' days of stock remaining' : 'low stock'}.`;
+      }
+
+    } else if (isStockOut) {
+      // Find product mentioned
+      const insights = getRestockInsights();
+      let matchedInv = null;
+
+      if (typeof VoiceAI !== 'undefined' && VoiceAI.matchProduct) {
+        const prodId = VoiceAI.matchProduct(query);
+        if (prodId) {
+          matchedInv = (AppData.inventory || []).find(i => i.id === prodId);
+        }
+      }
+
+      if (!matchedInv) {
+        // Search by keyword substring
+        matchedInv = (AppData.inventory || []).find(i => {
+          const iname = i.name.toLowerCase();
+          return q.includes(iname) || norm.includes(iname);
+        });
+      }
+
+      if (!matchedInv) {
+        // Common staple words
+        const stapleMap = { atta: 'Wheat Flour', flour: 'Wheat Flour', rice: 'Rice', chawal: 'Rice', sugar: 'Sugar', chini: 'Sugar', dal: 'Dal', oil: 'Oil', tel: 'Oil' };
+        for (const [key, val] of Object.entries(stapleMap)) {
+          if (q.includes(key) || norm.includes(key)) {
+            matchedInv = (AppData.inventory || []).find(i => i.name.toLowerCase().includes(val.toLowerCase()));
+            if (matchedInv) break;
+          }
+        }
+      }
+
+      if (!matchedInv) {
+        // Show overview of all items days left
+        html = `
+          <div style="padding:4px 0;">
+            <div style="font-weight:700;color:#5426A8;font-size:1.1rem;margin-bottom:12px;">⏳ Stock-Out Timeline for Inventory</div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr));gap:10px;">
+              ${insights.map(item => `
+                <div style="background:#fff;border:1px solid #EDE8F7;border-radius:10px;padding:12px;">
+                  <div style="font-weight:700;color:#5426A8;">${item.name}</div>
+                  <div style="font-size:0.84rem;color:#4B5563;margin-top:4px;">
+                    Stock: <strong>${item.currentStock} ${item.unit}</strong> • Run rate: <strong>${item.hasHistory ? item.averageDaily + ' ' + item.unit + '/day' : 'No history'}</strong>
+                  </div>
+                  <div style="margin-top:8px;">
+                    ${item.hasHistory && item.daysLeft != null
+                      ? `<span class="badge ${item.daysLeft < 7 ? 'badge-red' : 'badge-purple'}">${item.daysLeft} days remaining</span>`
+                      : `<span class="badge badge-gray">Not enough sales history</span>`}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+        spokenSummary = "Here is the stock run-out forecast for all inventory items based on 14-day daily sales.";
+      } else {
+        const item = insights.find(i => i.id === matchedInv.id) || {
+          currentStock: matchedInv.quantity,
+          unit: matchedInv.unit,
+          hasHistory: false,
+          averageDaily: 0,
+          daysLeft: null,
+          vendorName: matchedInv.supplier || 'Supplier',
+          waUrl: '#'
+        };
+
+        if (!item.hasHistory || item.averageDaily <= 0) {
+          html = `
+            <div style="padding:6px 0;">
+              <div style="font-weight:700;color:#5426A8;font-size:1.1rem;margin-bottom:6px;">⏳ Stock-Out Forecast: ${matchedInv.name}</div>
+              <div style="background:#F8F6FD;border:1.5px solid #EDE8F7;border-radius:12px;padding:16px;">
+                <p style="color:#4B5563;margin:0 0 8px;">
+                  <strong>Not enough sales history</strong> in the last 14 days to estimate a reliable stock-out date for ${matchedInv.name}.
+                </p>
+                <div style="font-size:0.9rem;color:#6B7280;">Current stock on hand: <strong>${matchedInv.quantity} ${matchedInv.unit}</strong>.</div>
+              </div>
+            </div>
+          `;
+          spokenSummary = `Not enough sales history in the last 14 days to estimate a run out date for ${matchedInv.name}. Current stock is ${matchedInv.quantity} ${matchedInv.unit}.`;
+        } else {
+          const runOutDate = new Date(Date.now() + (item.daysLeft || 0) * 86400000).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+          html = `
+            <div style="padding:6px 0;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+                <div style="font-weight:700;color:#5426A8;font-size:1.1rem;">⏳ Stock-Out Forecast: ${matchedInv.name}</div>
+                <span class="badge ${item.urgent ? 'badge-red' : 'badge-purple'}">${item.daysLeft} Days Remaining</span>
+              </div>
+              <div style="background:#F8F6FD;border:1.5px solid #EDE8F7;border-radius:12px;padding:18px;">
+                <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:12px;margin-bottom:14px;">
+                  <div>
+                    <div style="font-size:0.8rem;color:#6B7280;">Current Stock</div>
+                    <div style="font-size:1.25rem;font-weight:800;color:#5426A8;">${item.currentStock} ${item.unit}</div>
+                  </div>
+                  <div>
+                    <div style="font-size:0.8rem;color:#6B7280;">Average Daily Sales</div>
+                    <div style="font-size:1.25rem;font-weight:800;color:#1F2937;">${item.averageDaily} ${item.unit}/day</div>
+                  </div>
+                  <div>
+                    <div style="font-size:0.8rem;color:#6B7280;">Expected Run-Out Date</div>
+                    <div style="font-size:1.25rem;font-weight:800;color:${item.urgent ? '#DC2626' : '#5426A8'};">${runOutDate}</div>
+                  </div>
+                </div>
+                ${item.suggestedQty > 0 ? `
+                  <a href="${item.waUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-success btn-sm" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none;">
+                    💬 Order ${item.suggestedQty} ${item.unit} from ${item.vendorName}
+                  </a>
+                ` : ''}
+              </div>
+            </div>
+          `;
+          spokenSummary = `At an average daily sales rate of ${item.averageDaily} ${item.unit} per day, ${matchedInv.name} will run out in approximately ${Math.round(item.daysLeft)} days, around ${runOutDate}.`;
+        }
+      }
+
+    } else if (isLowStock) {
+      const lowItems = (AppData.inventory || []).filter(i => (Number(i.quantity) || 0) <= (Number(i.minStock) || 5));
+
+      if (lowItems.length === 0) {
+        html = `
+          <div style="padding:10px 0;">
+            <div style="font-weight:700;color:#059669;font-size:1.1rem;margin-bottom:6px;">✅ All Items Well Stocked</div>
+            <p style="color:#4B5563;margin:0;">No items are currently below minimum safety stock levels.</p>
+          </div>
+        `;
+        spokenSummary = "All items in your inventory are currently well stocked above minimum thresholds.";
+      } else {
+        html = `
+          <div style="padding:4px 0;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+              <div style="font-weight:700;color:#5426A8;font-size:1.1rem;">⚠️ Low Stock Alert</div>
+              <span class="badge badge-red">${lowItems.length} Products Low / Out</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Product</th>
+                    <th>Current Stock</th>
+                    <th>Min Safety Stock</th>
+                    <th>Status</th>
+                    <th>Restock Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${lowItems.map(i => {
+                    const isOut = Number(i.quantity) <= 0;
+                    const vendor = (AppData.vendors || []).find(v => v.id === i.vendorId || v.name === i.vendorId || v.name === i.supplier);
+                    const vendorName = vendor ? vendor.name : (i.supplier || 'Vendor');
+                    const vendorPhone = (vendor && vendor.phone) ? vendor.phone.replace(/[^0-9]/g, '') : '';
+                    const reorderQty = Math.max(10, (Number(i.minStock) || 5) * 3);
+                    const msg = `Hi ${vendorName}, restock order for ${i.name}: ${reorderQty} ${i.unit}. Stock is critically low (${i.quantity} ${i.unit}).`;
+                    const waUrl = vendorPhone ? `https://wa.me/${vendorPhone}?text=${encodeURIComponent(msg)}` : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+                    return `
+                      <tr>
+                        <td style="font-weight:700;color:#5426A8;">${i.name}</td>
+                        <td style="font-weight:700;color:${isOut ? '#DC2626' : '#B45309'};">${i.quantity} ${i.unit}</td>
+                        <td>${i.minStock || 5} ${i.unit}</td>
+                        <td><span class="badge ${isOut ? 'badge-red' : 'badge-orange'}">${isOut ? 'Out of Stock' : 'Low Stock'}</span></td>
+                        <td>
+                          <a href="${waUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-success btn-sm" style="font-size:0.75rem;padding:4px 8px;text-decoration:none;">
+                            💬 Order WhatsApp
+                          </a>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+        spokenSummary = `You have ${lowItems.length} products running low or out of stock, including ${lowItems.slice(0, 3).map(i => i.name).join(', ')}.`;
+      }
+
+    } else if (isWhoOwes) {
+      const customersWithDues = (AppData.customers || []).map(c => {
+        const out = (typeof AppData.calculateOutstanding === 'function')
+          ? AppData.calculateOutstanding(c.id)
+          : (c.outstanding || 0);
+        return {
+          id: c.id,
+          name: c.name,
+          phone: c.phone || '',
+          outstanding: Math.max(0, out)
+        };
+      }).filter(c => c.outstanding > 0).sort((a, b) => b.outstanding - a.outstanding);
+
+      const top5 = customersWithDues.slice(0, 5);
+      const totalOutstanding = customersWithDues.reduce((sum, c) => sum + c.outstanding, 0);
+
+      if (top5.length === 0) {
+        html = `
+          <div style="padding:10px 0;">
+            <div style="font-weight:700;color:#059669;font-size:1.1rem;margin-bottom:6px;">🎉 Zero Outstanding Balance!</div>
+            <p style="color:#4B5563;margin:0;">No customers currently owe money to your store. All balances are fully cleared.</p>
+          </div>
+        `;
+        spokenSummary = "All customer accounts are clear. There is no outstanding debt.";
+      } else {
+        html = `
+          <div style="padding:4px 0;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+              <div>
+                <div style="font-weight:700;color:#5426A8;font-size:1.1rem;">💸 Top Outstanding Customers (Dues)</div>
+                <div style="font-size:0.84rem;color:#6B7280;">Total Pending across store: <strong style="color:#DC2626;">${inr(totalOutstanding)}</strong></div>
+              </div>
+              <span class="badge badge-purple">${top5.length} Highest Balances</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Customer Name</th>
+                    <th>Phone</th>
+                    <th>Outstanding Due</th>
+                    <th>Payment Reminder</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${top5.map(c => {
+                    const phoneClean = (c.phone || '').replace(/[^0-9]/g, '');
+                    const reminderMsg = `Namaste ${c.name}, your outstanding balance at Ravo Store is ${inr(c.outstanding)}. Kindly settle at your earliest convenience via UPI or cash. Thank you!`;
+                    const waUrl = phoneClean ? `https://wa.me/${phoneClean}?text=${encodeURIComponent(reminderMsg)}` : `https://wa.me/?text=${encodeURIComponent(reminderMsg)}`;
+                    return `
+                      <tr>
+                        <td style="font-weight:700;color:#1F2937;">${c.name}</td>
+                        <td style="color:#4B5563;">${c.phone || '—'}</td>
+                        <td style="font-weight:800;color:#DC2626;font-size:1.02rem;">${inr(c.outstanding)}</td>
+                        <td>
+                          <a href="${waUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-success btn-sm" style="font-size:0.75rem;padding:5px 10px;text-decoration:none;">
+                            💬 Remind on WhatsApp
+                          </a>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+        spokenSummary = `The top ${top5.length} customers with pending dues owe a total of ${inr(totalOutstanding)}. Highest is ${top5[0].name} with ${inr(top5[0].outstanding)}.`;
+      }
+
+    } else if (isTodaySales) {
+      const todayStr = today();
+      const todaySales = (AppData.sales || []).filter(s => s.date === todayStr);
+      const totalSalesRevenue = todaySales.reduce((sum, s) => sum + (s.total || 0), 0);
+      const totalSalesCollected = todaySales.reduce((sum, s) => sum + (s.paidAmount || 0), 0);
+      const totalCreditGiven = todaySales.reduce((sum, s) => sum + (s.outstanding != null ? s.outstanding : Math.max(0, s.total - s.paidAmount)), 0);
+
+      const todayPayments = (AppData.payments || []).filter(p => p.date === todayStr);
+      const totalStandalonePayments = todayPayments.reduce((sum, p) => sum + (p.amount || 0), 0);
+      const netCollection = totalSalesCollected + totalStandalonePayments;
+
+      html = `
+        <div style="padding:4px 0;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
+            <div style="font-weight:700;color:#5426A8;font-size:1.1rem;">💰 Today's Sales &amp; Collection Summary</div>
+            <span class="badge badge-purple">${todayStr}</span>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:12px;margin-bottom:14px;">
+            <div style="background:#F8F6FD;border:1px solid #EDE8F7;border-radius:12px;padding:16px;">
+              <div style="font-size:0.8rem;color:#6B7280;font-weight:600;">Total Sales Recorded</div>
+              <div style="font-size:1.35rem;font-weight:800;color:#5426A8;margin-top:4px;">${inr(totalSalesRevenue)}</div>
+              <div style="font-size:0.8rem;color:#4B5563;margin-top:2px;">${todaySales.length} Transactions</div>
+            </div>
+            <div style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:12px;padding:16px;">
+              <div style="font-size:0.8rem;color:#065F46;font-weight:600;">Total Collected Cash &amp; Online</div>
+              <div style="font-size:1.35rem;font-weight:800;color:#059669;margin-top:4px;">${inr(netCollection)}</div>
+              <div style="font-size:0.8rem;color:#047857;margin-top:2px;">Sales + Dues Payments</div>
+            </div>
+            <div style="background:#FFF7ED;border:1px solid #FED7AA;border-radius:12px;padding:16px;">
+              <div style="font-size:0.8rem;color:#9A3412;font-weight:600;">New Udhari / Credit</div>
+              <div style="font-size:1.35rem;font-weight:800;color:#C2410C;margin-top:4px;">${inr(totalCreditGiven)}</div>
+              <div style="font-size:0.8rem;color:#7C2D12;margin-top:2px;">To be collected</div>
+            </div>
+          </div>
+        </div>
+      `;
+      spokenSummary = `Today you recorded ${inr(totalSalesRevenue)} in total sales across ${todaySales.length} transactions, and collected ${inr(netCollection)} in cash and digital payments, with ${inr(totalCreditGiven)} given on credit.`;
+
+    } else if (isProfit) {
+      const todayStr = today();
+      const todaySales = (AppData.sales || []).filter(s => s.date === todayStr);
+
+      let totalRevenue = 0;
+      let totalCost = 0;
+      let grossProfit = 0;
+
+      todaySales.forEach(sale => {
+        totalRevenue += (sale.total || 0);
+        (sale.items || []).forEach(it => {
+          const inv = getInventoryItem(it.inventoryId || it.id) || (AppData.inventory || []).find(i => i.name.toLowerCase() === (it.name || '').toLowerCase());
+          const buyCost = inv ? (inv.buyPrice || 0) : 0;
+          const sellPrice = it.price || (inv ? inv.sellPrice : 0) || 0;
+          const qty = Number(it.qty) || 0;
+          totalCost += (buyCost * qty);
+          grossProfit += (sellPrice - buyCost) * qty;
+        });
+      });
+
+      const marginPercent = totalRevenue > 0 ? (Math.round((grossProfit / totalRevenue) * 1000) / 10) : 0;
+
+      html = `
+        <div style="padding:4px 0;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
+            <div style="font-weight:700;color:#5426A8;font-size:1.1rem;">📈 Estimated Gross Profit Today</div>
+            <span class="badge badge-purple">${todayStr}</span>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:12px;margin-bottom:14px;">
+            <div style="background:#F8F6FD;border:1px solid #EDE8F7;border-radius:12px;padding:16px;">
+              <div style="font-size:0.8rem;color:#6B7280;font-weight:600;">Sales Revenue</div>
+              <div style="font-size:1.35rem;font-weight:800;color:#5426A8;margin-top:4px;">${inr(totalRevenue)}</div>
+            </div>
+            <div style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:12px;padding:16px;">
+              <div style="font-size:0.8rem;color:#4B5563;font-weight:600;">Cost of Goods Sold</div>
+              <div style="font-size:1.35rem;font-weight:800;color:#374151;margin-top:4px;">${inr(totalCost)}</div>
+            </div>
+            <div style="background:#ECFDF5;border:1.5px solid #A7F3D0;border-radius:12px;padding:16px;">
+              <div style="font-size:0.8rem;color:#065F46;font-weight:600;">Gross Profit (Margin: ${marginPercent}%)</div>
+              <div style="font-size:1.35rem;font-weight:800;color:#059669;margin-top:4px;">${inr(grossProfit)}</div>
+            </div>
+          </div>
+        </div>
+      `;
+      spokenSummary = `Today's estimated gross profit is ${inr(grossProfit)} from ${inr(totalRevenue)} in sales, giving an estimated profit margin of ${marginPercent} percent.`;
+
+    } else {
+      // Fallback: No matching intent
+      html = `
+        <div style="padding:8px 0;">
+          <div style="font-weight:700;color:#5426A8;font-size:1.05rem;margin-bottom:8px;">💡 I can answer these questions about your shop:</div>
+          <p style="color:#6B7280;font-size:0.9rem;margin-bottom:14px;">
+            I could not match your question with certainty. Please click one of the preset business topics below:
+          </p>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            <button type="button" class="copilot-chip" data-q="aaj sabse zyada kya bika" style="background:#F8F6FD;border:1px solid #D4CAF5;color:#5426A8;border-radius:20px;padding:6px 14px;font-size:0.85rem;cursor:pointer;font-weight:500;">
+              🏆 Top Seller Today
+            </button>
+            <button type="button" class="copilot-chip" data-q="kaunsa maal order karna chahiye" style="background:#F8F6FD;border:1px solid #D4CAF5;color:#5426A8;border-radius:20px;padding:6px 14px;font-size:0.85rem;cursor:pointer;font-weight:500;">
+              📦 What should I reorder?
+            </button>
+            <button type="button" class="copilot-chip" data-q="mera atta kab khatam hoga" style="background:#F8F6FD;border:1px solid #D4CAF5;color:#5426A8;border-radius:20px;padding:6px 14px;font-size:0.85rem;cursor:pointer;font-weight:500;">
+              ⏳ When will Atta run out?
+            </button>
+            <button type="button" class="copilot-chip" data-q="low stock list" style="background:#F8F6FD;border:1px solid #D4CAF5;color:#5426A8;border-radius:20px;padding:6px 14px;font-size:0.85rem;cursor:pointer;font-weight:500;">
+              ⚠️ Low Stock List
+            </button>
+            <button type="button" class="copilot-chip" data-q="kisne paise dene hain" style="background:#F8F6FD;border:1px solid #D4CAF5;color:#5426A8;border-radius:20px;padding:6px 14px;font-size:0.85rem;cursor:pointer;font-weight:500;">
+              💸 Who owes money?
+            </button>
+            <button type="button" class="copilot-chip" data-q="aaj ki collection aur sales" style="background:#F8F6FD;border:1px solid #D4CAF5;color:#5426A8;border-radius:20px;padding:6px 14px;font-size:0.85rem;cursor:pointer;font-weight:500;">
+              💰 Today's Sales &amp; Collection
+            </button>
+            <button type="button" class="copilot-chip" data-q="aaj ka profit" style="background:#F8F6FD;border:1px solid #D4CAF5;color:#5426A8;border-radius:20px;padding:6px 14px;font-size:0.85rem;cursor:pointer;font-weight:500;">
+              📈 Today's Profit
+            </button>
+          </div>
+        </div>
+      `;
+      spokenSummary = "I can answer questions about your top sellers, what to reorder, run-out dates, low stock items, outstanding dues, today's sales, and profit. Please choose one of the questions below.";
+    }
+
+    // Render in UI
+    answerCard.style.display = 'block';
+    answerBody.innerHTML = html;
+    _copilotLastSummary = spokenSummary;
+
+    // Attach click listeners to any newly rendered chips
+    answerBody.querySelectorAll('.copilot-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const text = btn.dataset.q;
+        const inp = $('copilotInput');
+        if (inp) inp.value = text;
+        handleCopilotQuery(text);
+      });
+    });
+
+    // Voice Readout via TTS
+    const speechLang = (typeof VoiceAI !== 'undefined' && VoiceAI.getSpeechLang) ? VoiceAI.getSpeechLang() : 'en-IN';
+    if (!_copilotMuted && typeof VoiceAI !== 'undefined' && VoiceAI.speakText) {
+      VoiceAI.speakText(spokenSummary, speechLang);
+    }
+
+    // Log query in Voice History
+    logVoiceHistory('copilot', query, 'saved', spokenSummary, speechLang);
+  }
+
+  function setupCopilot() {
+    const askBtn = $('copilotAskBtn');
+    const input = $('copilotInput');
+    const micBtn = $('copilotMicBtn');
+    const muteToggle = $('copilotMuteToggle');
+    const muteIcon = $('copilotMuteIcon');
+    const speakBtn = $('copilotSpeakBtn');
+
+    if (muteIcon) {
+      muteIcon.textContent = _copilotMuted ? '🔇' : '🔊';
+    }
+
+    if (muteToggle) {
+      muteToggle.addEventListener('click', () => {
+        _copilotMuted = !_copilotMuted;
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('ravo_copilot_muted', String(_copilotMuted));
+        }
+        if (muteIcon) muteIcon.textContent = _copilotMuted ? '🔇' : '🔊';
+        if (_copilotMuted && typeof window !== 'undefined' && window.speechSynthesis) {
+          try { window.speechSynthesis.cancel(); } catch (_) {}
+        }
+        showToast(_copilotMuted ? 'Voice readout muted.' : 'Voice readout enabled.', 'info', 1800);
+      });
+    }
+
+    if (speakBtn) {
+      speakBtn.addEventListener('click', () => {
+        if (_copilotLastSummary && typeof VoiceAI !== 'undefined' && VoiceAI.speakText) {
+          const speechLang = VoiceAI.getSpeechLang ? VoiceAI.getSpeechLang() : 'en-IN';
+          VoiceAI.speakText(_copilotLastSummary, speechLang);
+        }
+      });
+    }
+
+    if (askBtn && input) {
+      askBtn.addEventListener('click', () => {
+        handleCopilotQuery(input.value);
+      });
+      input.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          handleCopilotQuery(input.value);
+        }
+      });
+    }
+
+    qsa('#copilotQuickChips .copilot-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const text = btn.dataset.q;
+        if (input) input.value = text;
+        handleCopilotQuery(text);
+      });
+    });
+
+    if (micBtn) {
+      micBtn.addEventListener('click', () => {
+        if (typeof VoiceAI === 'undefined' || !VoiceAI.listenOnce) {
+          showToast('Voice recognition not supported in this browser.', 'error');
+          return;
+        }
+
+        micBtn.textContent = '👂';
+        micBtn.style.boxShadow = '0 0 0 4px rgba(84,38,168,0.3)';
+        if (input) input.placeholder = 'Listening... Speak your question now';
+
+        const chosenSpeechLang = VoiceAI.getSpeechLang ? VoiceAI.getSpeechLang() : 'en-IN';
+
+        VoiceAI.listenOnce({
+          lang: chosenSpeechLang,
+          onStart: () => {
+            micBtn.textContent = '👂';
+          },
+          onResult: (heard) => {
+            micBtn.textContent = '🎙️';
+            micBtn.style.boxShadow = '0 2px 6px rgba(84,38,168,0.25)';
+            if (input) {
+              input.value = heard;
+              input.placeholder = "Ask in English, Hindi, Hinglish, or Gujarati...";
+            }
+            if (heard && heard.trim()) {
+              handleCopilotQuery(heard);
+            }
+          },
+          onError: (err) => {
+            micBtn.textContent = '🎙️';
+            micBtn.style.boxShadow = '0 2px 6px rgba(84,38,168,0.25)';
+            if (input) input.placeholder = "Ask in English, Hindi, Hinglish, or Gujarati...";
+            showToast('Could not hear clearly. Please try again or type.', 'info');
+          },
+          onEnd: () => {
+            micBtn.textContent = '🎙️';
+            micBtn.style.boxShadow = '0 2px 6px rgba(84,38,168,0.25)';
+            if (input) input.placeholder = "Ask in English, Hindi, Hinglish, or Gujarati...";
+          }
+        }, chosenSpeechLang);
+      });
+    }
+
+    updateCopilotDemoUI();
   }
 
   // ══════════════════════════════════════════════════════════
@@ -1911,6 +3147,12 @@ _Generated by Ravo Voice-First Business App_`;
     shareReportWhatsApp,
     searchJump,
     triggerVoicePreset,
+    clearVoiceHistory,
+    useVoiceHistoryAgain,
+    loadDemoSales,
+    removeDemoSales,
+    getRestockInsights,
+    handleCopilotQuery,
     _onItemProductChange,
     _onItemChange,
     _removeItemRow,
@@ -1921,6 +3163,7 @@ _Generated by Ravo Voice-First Business App_`;
   // INITIALIZATION
   // ══════════════════════════════════════════════════════════
   function init() {
+    cleanOldVoiceHistory();
     setupHeader();
     setupGlobalSearch();
     setupNav();
@@ -1934,6 +3177,8 @@ _Generated by Ravo Voice-First Business App_`;
     setupReports();
     setupStarPicker();
     setupVoice();
+    setupModalMicButtons();
+    setupCopilot();
 
     renderOverview();
     console.log('[Ravo] Owner dashboard initialized successfully.');
